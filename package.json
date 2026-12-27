@@ -1,0 +1,23 @@
+{
+  "name": "protocol-analyze-cli",
+  "version": "0.0.1",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/koji/protocol-analyze-cli.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/koji/protocol-analyze-cli/issues"
+  },
+  "homepage": "https://github.com/koji/protocol-analyze-cli#readme",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
