@@ -4,18 +4,14 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createLogger } from '../src/logger.js'
 import type { Logger } from '../src/logger.js'
-import {
-  buildAnalyzerArgs,
-  runAnalyzer,
-  validateAnalyzerOptions,
-} from '../src/runAnalyzer.js'
+import { buildAnalyzerArgs, runAnalyzer, validateAnalyzerOptions } from '../src/runAnalyzer.js'
 import type { AnalyzerIO, TempOutputs } from '../src/runAnalyzer.js'
 import type { CliOptions } from '../src/types.js'
 
 const tempDirs: string[] = []
 
 afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })))
+  await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })))
 })
 
 async function makeTempDir(): Promise<string> {
@@ -78,17 +74,15 @@ describe('validateAnalyzerOptions', () => {
   it('requires an output option or --check', () => {
     expect(() => validateAnalyzerOptions(baseOptions())).toThrow(/--json-output/)
     expect(() => validateAnalyzerOptions(baseOptions({ check: true }))).not.toThrow()
-    expect(() =>
-      validateAnalyzerOptions(baseOptions({ jsonOutput: 'out.json' }))
-    ).not.toThrow()
+    expect(() => validateAnalyzerOptions(baseOptions({ jsonOutput: 'out.json' }))).not.toThrow()
   })
 
   it('rejects using stdout for both json outputs', () => {
     expect(() =>
-      validateAnalyzerOptions(baseOptions({ jsonOutput: '-', humanJsonOutput: '-' }))
+      validateAnalyzerOptions(baseOptions({ jsonOutput: '-', humanJsonOutput: '-' })),
     ).toThrow(/同時に - にすることはできません/)
     expect(() =>
-      validateAnalyzerOptions(baseOptions({ jsonOutput: '-', humanJsonOutput: 'human.json' }))
+      validateAnalyzerOptions(baseOptions({ jsonOutput: '-', humanJsonOutput: 'human.json' })),
     ).not.toThrow()
   })
 })
@@ -114,7 +108,7 @@ describe('buildAnalyzerArgs', () => {
         jsonOutput: '-',
         humanJsonOutput: '-',
       }),
-      temp
+      temp,
     )
     expect(args).toEqual([
       '-m',
@@ -148,7 +142,7 @@ describe('buildAnalyzerArgs', () => {
         humanStdout: false,
         jsonPath: '/tmp/unused.json',
         humanPath: '/tmp/unused.human.json',
-      }
+      },
     )
     expect(args).toEqual([
       '-m',
@@ -188,14 +182,14 @@ console.log('protocol print noise')
 console.error('OUT_DIR=' + require('node:path').dirname(outPath))
 fs.writeFileSync(outPath, JSON.stringify({ result: { errors: [] } }))
 process.exit(0)
-`
+`,
     )
     const captured = captureIO()
     const code = await runAnalyzer(
       shim,
       baseOptions({ jsonOutput: '-' }),
       silentLogger(),
-      captured.io
+      captured.io,
     )
 
     expect(code).toBe(0)
@@ -204,10 +198,10 @@ process.exit(0)
     const outDirLine = captured
       .stderr()
       .split('\n')
-      .find(line => line.startsWith('OUT_DIR='))
+      .find((line) => line.startsWith('OUT_DIR='))
     expect(outDirLine).toBeDefined()
     const tempDir = outDirLine!.slice('OUT_DIR='.length)
-    await expect(fs.access(tempDir)).rejects.toThrow()
+    await expect(fs.access(tempDir)).rejects.toThrow(/ENOENT/)
   })
 
   it('writes human json to stdout when requested with -', async () => {
@@ -221,14 +215,14 @@ const args = process.argv.slice(2)
 const humanIndex = args.indexOf('--human-json-output')
 fs.writeFileSync(args[humanIndex + 1], JSON.stringify({ result: { human: true } }))
 process.exit(0)
-`
+`,
     )
     const captured = captureIO()
     const code = await runAnalyzer(
       shim,
       baseOptions({ humanJsonOutput: '-' }),
       silentLogger(),
-      captured.io
+      captured.io,
     )
 
     expect(code).toBe(0)
@@ -246,14 +240,14 @@ const args = process.argv.slice(2)
 const outPath = args[args.indexOf('--json-output') + 1]
 fs.writeFileSync(outPath, JSON.stringify({ result: { errors: ['broken'] } }))
 process.exit(255)
-`
+`,
     )
     const captured = captureIO()
     const code = await runAnalyzer(
       shim,
       baseOptions({ check: true, jsonOutput: '-' }),
       silentLogger(),
-      captured.io
+      captured.io,
     )
 
     expect(code).toBe(255)
@@ -268,14 +262,14 @@ process.exit(255)
       `
 console.log('some log line')
 process.exit(7)
-`
+`,
     )
     const captured = captureIO()
     const code = await runAnalyzer(
       shim,
       baseOptions({ jsonOutput: '-' }),
       silentLogger(),
-      captured.io
+      captured.io,
     )
 
     expect(code).toBe(7)
@@ -295,14 +289,14 @@ const args = process.argv.slice(2)
 const outPath = args[args.indexOf('--json-output') + 1]
 fs.writeFileSync(outPath, JSON.stringify({ ok: true }))
 process.exit(0)
-`
+`,
     )
     const captured = captureIO()
     const code = await runAnalyzer(
       shim,
       baseOptions({ jsonOutput: outFile }),
       silentLogger(),
-      captured.io
+      captured.io,
     )
 
     expect(code).toBe(0)
@@ -317,21 +311,26 @@ process.exit(0)
       'fake-python.cjs',
       `
 process.kill(process.pid, 'SIGINT')
-`
+`,
     )
     const captured = captureIO()
     const code = await runAnalyzer(
       shim,
       baseOptions({ jsonOutput: '-' }),
       silentLogger(),
-      captured.io
+      captured.io,
     )
     expect(code).toBe(130)
   })
 
   it('rejects when the python executable cannot be started', async () => {
     await expect(
-      runAnalyzer('/definitely/missing/python', baseOptions({ check: true }), silentLogger(), captureIO().io)
+      runAnalyzer(
+        '/definitely/missing/python',
+        baseOptions({ check: true }),
+        silentLogger(),
+        captureIO().io,
+      ),
     ).rejects.toThrow(/起動できません/)
   })
 })

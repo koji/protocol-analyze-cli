@@ -8,7 +8,7 @@ import { createLogger } from '../src/logger.js'
 const tempDirs: string[] = []
 
 afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })))
+  await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })))
   vi.restoreAllMocks()
 })
 
@@ -43,11 +43,11 @@ function captureOutput(): {
     current + (typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
   return {
     mock() {
-      vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
+      vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
         out = collect(out)(chunk as string | Uint8Array)
         return true
       })
-      vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
         err = collect(err)(chunk as string | Uint8Array)
         return true
       })
@@ -78,20 +78,20 @@ def run(protocol):
 describe('runCli analyze', () => {
   it('requires protocol inputs', async () => {
     await expect(runCli(['analyze', '--json-output', '-'])).rejects.toThrow(
-      /プロトコルファイルを指定してください/
+      /プロトコルファイルを指定してください/,
     )
   })
 
   it('requires an output option or --check before detecting', async () => {
     await expect(runCli(['analyze', 'anything.py'])).rejects.toThrow(/--json-output/)
     await expect(
-      runCli(['analyze', 'anything.py', '--json-output', '-', '--human-json-output', '-'])
+      runCli(['analyze', 'anything.py', '--json-output', '-', '--human-json-output', '-']),
     ).rejects.toThrow(/同時に - にすることはできません/)
   })
 
   it('rejects invalid --robot-type values', async () => {
     await expect(
-      runCli(['analyze', 'protocol.py', '--robot-type', 'OT-2', '--check'])
+      runCli(['analyze', 'protocol.py', '--robot-type', 'OT-2', '--check']),
     ).rejects.toThrow(/--robot-type/)
   })
 
@@ -107,16 +107,13 @@ const outPath = args[args.indexOf('--json-output') + 1]
 console.log('flex protocol output')
 fs.writeFileSync(outPath, JSON.stringify({ result: { errors: [] }, robotType: 'OT-3 Standard' }))
 process.exit(0)
-`
+`,
     )
     const output = captureOutput()
     output.mock()
     const logger = createLogger({ write: () => {} })
 
-    const code = await runCli(
-      [protocol, '--flex-python', shim, '--json-output', '-'],
-      logger
-    )
+    const code = await runCli([protocol, '--flex-python', shim, '--json-output', '-'], logger)
 
     expect(code).toBe(0)
     expect(JSON.parse(output.stdout())).toEqual({
@@ -137,16 +134,16 @@ const args = process.argv.slice(2)
 const outPath = args[args.indexOf('--json-output') + 1]
 fs.writeFileSync(outPath, JSON.stringify({ result: { errors: [] }, robotType: 'OT-2 Standard' }))
 process.exit(0)
-`
+`,
     )
     const output = captureOutput()
     output.mock()
     const logMessages: string[] = []
-    const logger = createLogger({ verbose: true, write: chunk => logMessages.push(chunk) })
+    const logger = createLogger({ verbose: true, write: (chunk) => logMessages.push(chunk) })
 
     const code = await runCli(
       ['analyze', protocol, '--ot2-python', shim, '--json-output', '-', '--verbose'],
-      logger
+      logger,
     )
 
     expect(code).toBe(0)
@@ -162,13 +159,13 @@ process.exit(0)
       dir,
       `
 process.exit(255)
-`
+`,
     )
     captureOutput().mock()
 
     const code = await runCli(
       ['analyze', protocol, '--flex-python', shim, '--check'],
-      createLogger({ write: () => {} })
+      createLogger({ write: () => {} }),
     )
     expect(code).toBe(255)
   })
@@ -177,7 +174,7 @@ process.exit(255)
     const dir = await makeTempDir()
     const file = await writeFile(dir, 'notes.txt', 'not a protocol')
     await expect(
-      runCli(['analyze', file, '--json-output', '-'], createLogger({ write: () => {} }))
+      runCli(['analyze', file, '--json-output', '-'], createLogger({ write: () => {} })),
     ).rejects.toThrow(/プロトコル候補が見つかりません/)
   })
 
@@ -194,14 +191,14 @@ process.exit(255)
           '--json-output',
           '-',
         ],
-        createLogger({ write: () => {} })
-      )
+        createLogger({ write: () => {} }),
+      ),
     ).rejects.toThrow(/Python 実行ファイル/)
   })
 
   it('rejects unknown options with the parse error', async () => {
     await expect(
-      runCli(['analyze', 'protocol.py', '--nope'], createLogger({ write: () => {} }))
+      runCli(['analyze', 'protocol.py', '--nope'], createLogger({ write: () => {} })),
     ).rejects.toThrow(/Unknown option/)
   })
 })
@@ -213,9 +210,7 @@ describe('runCli env', () => {
   })
 
   it('rejects invalid --profile values for clean', async () => {
-    await expect(
-      runCli(['env', 'clean', '--profile', 'bad', '--yes'])
-    ).rejects.toThrow(/--profile/)
+    await expect(runCli(['env', 'clean', '--profile', 'bad', '--yes'])).rejects.toThrow(/--profile/)
   })
 
   it('requires --yes in a non-interactive shell for clean', async () => {

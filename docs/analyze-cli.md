@@ -1,4 +1,4 @@
-# `opentrons-analyze-cli` 実装案
+# `protocol-analyze-cli` 実装案
 
 ## 1. 目的と前提
 
@@ -13,13 +13,13 @@ TypeScript 製の CLI から、Flex 用と OT-2 用の 2 つの Python analyzer 
 前提:
 
 - Node.js は v20 以上（`node:util` の `parseArgs` と `node:child_process` を使用）
-- `uv` はユーザー環境の PATH にあるか、`OPENTRONS_ANALYZE_UV_PATH` で指定する
+- `uv` はユーザー環境の PATH にあるか、`PROTOCOL_ANALYZE_UV_PATH` で指定する
 - 初回実行時のみネットワーク接続が必要。構築後はオフラインで動作する
 
 ## 2. リポジトリ構成
 
 ```text
-opentrons-analyze-cli/
+protocol-analyze-cli/
   package.json
   tsconfig.json
   vitest.config.ts
@@ -41,14 +41,14 @@ opentrons-analyze-cli/
   LICENSE
 ```
 
-`package.json` の `bin` は `opentrons-analyze` を公開する。
+`package.json` の `bin` は `protocol-analyze` を公開する。
 
 ```json
 {
-  "name": "@your-scope/opentrons-analyze",
+  "name": "@your-scope/protocol-analyze",
   "type": "module",
   "bin": {
-    "opentrons-analyze": "./dist/cli.js"
+    "protocol-analyze": "./dist/cli.js"
   },
   "engines": {
     "node": ">=20"
@@ -251,9 +251,9 @@ function detectFromJson(json: unknown): DetectionResult {
 OS ごとのキャッシュディレクトリを使う。
 
 ```text
-macOS:   ~/Library/Caches/opentrons-analyze/analyzers/
-Linux:   $XDG_CACHE_HOME/opentrons-analyze/analyzers/ または ~/.cache/...
-Windows: %LOCALAPPDATA%\opentrons-analyze\Cache\analyzers\
+macOS:   ~/Library/Caches/protocol-analyze/analyzers/
+Linux:   $XDG_CACHE_HOME/protocol-analyze/analyzers/ または ~/.cache/...
+Windows: %LOCALAPPDATA%\protocol-analyze\Cache\analyzers\
 ```
 
 プロファイルごとのディレクトリ名にバージョンとプラットフォームを含める。
@@ -277,18 +277,18 @@ import path from 'node:path'
 
 export function cacheRoot(): string {
   if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Caches', 'opentrons-analyze')
+    return path.join(os.homedir(), 'Library', 'Caches', 'protocol-analyze')
   }
   if (process.platform === 'win32') {
     return path.join(
       process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'),
-      'opentrons-analyze',
+      'protocol-analyze',
       'Cache'
     )
   }
   return path.join(
     process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'),
-    'opentrons-analyze'
+    'protocol-analyze'
   )
 }
 
@@ -308,14 +308,14 @@ export function pythonBinary(venvDir: string): string {
 
 ```ts
 async function findUv(): Promise<string> {
-  const candidate = process.env.OPENTRONS_ANALYZE_UV_PATH ?? 'uv'
+  const candidate = process.env.PROTOCOL_ANALYZE_UV_PATH ?? 'uv'
   try {
     await runCommand(candidate, ['--version'])
     return candidate
   } catch {
     throw new Error(
       'uv が見つかりません。https://docs.astral.sh/uv/ からインストールするか、' +
-      'OPENTRONS_ANALYZE_UV_PATH で実行パスを指定してください。'
+      'PROTOCOL_ANALYZE_UV_PATH で実行パスを指定してください。'
     )
   }
 }
@@ -366,7 +366,7 @@ await runCommand(python, ['-c', 'import opentrons; print(opentrons.__version__)'
 }
 ```
 
-通常実行では `.ready.json` と必要なファイルの存在だけを確認する。`opentrons-analyze env status` では実際に `python -c` でバージョンを問い合わせる。
+通常実行では `.ready.json` と必要なファイルの存在だけを確認する。`protocol-analyze env status` では実際に `python -c` でバージョンを問い合わせる。
 
 ### 6.5 上級者向けの上書き
 
@@ -426,7 +426,7 @@ export async function runAnalyzer(
   options: CliOptions,
   logger: Logger
 ): Promise<number> {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'opentrons-analyze-'))
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'protocol-analyze-'))
   const tempOutputs: TempOutputs = {
     jsonStdout: options.jsonOutput === '-',
     humanStdout: options.humanJsonOutput === '-',
@@ -465,10 +465,10 @@ export async function runAnalyzer(
 ## 8. CLI のサブコマンド
 
 ```text
-opentrons-analyze analyze <files...> [options]
-opentrons-analyze env setup
-opentrons-analyze env status
-opentrons-analyze env clean
+protocol-analyze analyze <files...> [options]
+protocol-analyze env setup
+protocol-analyze env status
+protocol-analyze env clean
 ```
 
 ### `analyze`

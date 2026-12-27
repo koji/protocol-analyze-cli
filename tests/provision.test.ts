@@ -22,7 +22,7 @@ const tempDirs: string[] = []
 const ot2 = ANALYZERS.ot2
 
 afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })))
+  await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })))
 })
 
 async function makeTempDir(): Promise<string> {
@@ -46,11 +46,14 @@ async function writeExecutable(target: string): Promise<void> {
   await fs.chmod(target, 0o755)
 }
 
-function captureLogger(verbose = false): { logger: ReturnType<typeof createLogger>; output: string[] } {
+function captureLogger(verbose = false): {
+  logger: ReturnType<typeof createLogger>
+  output: string[]
+} {
   const output: string[] = []
   const logger = createLogger({
     verbose,
-    write: chunk => {
+    write: (chunk) => {
       output.push(chunk)
     },
   })
@@ -92,7 +95,7 @@ function createFakeRunner(options: FakeRunnerOptions = {}): {
 async function createReadySelector(
   cache: string,
   spec: AnalyzerSpec,
-  markerOverrides: Partial<ReadyMarker> = {}
+  markerOverrides: Partial<ReadyMarker> = {},
 ): Promise<{ dir: string; python: string }> {
   const dir = path.join(cache, 'analyzers', profileDirName(spec))
   const python = pythonBinary(path.join(dir, '.venv'))
@@ -112,19 +115,25 @@ async function createReadySelector(
 
 describe('cache roots and paths', () => {
   it('builds platform cache root', () => {
-    const root = cacheRoot()
-    if (process.platform === 'darwin') {
-      expect(root).toBe(path.join(os.homedir(), 'Library', 'Caches', 'opentrons-analyze'))
-    } else if (process.platform === 'win32') {
-      expect(root).toMatch(/opentrons-analyze/)
-    } else {
-      expect(root.endsWith(path.join('opentrons-analyze'))).toBe(true)
-    }
+    const expected =
+      process.platform === 'darwin'
+        ? path.join(os.homedir(), 'Library', 'Caches', 'protocol-analyze')
+        : process.platform === 'win32'
+          ? path.join(
+              process.env['LOCALAPPDATA'] ?? path.join(os.homedir(), 'AppData', 'Local'),
+              'protocol-analyze',
+              'Cache',
+            )
+          : path.join(
+              process.env['XDG_CACHE_HOME'] ?? path.join(os.homedir(), '.cache'),
+              'protocol-analyze',
+            )
+    expect(cacheRoot()).toBe(expected)
   })
 
   it('names profile directories and python binaries per platform', () => {
     expect(profileDirName(ot2)).toBe(
-      `ot2-opentrons-9.0.0-py3.12-${process.platform}-${process.arch}`
+      `ot2-opentrons-9.0.0-py3.12-${process.platform}-${process.arch}`,
     )
     const venv = '/tmp/venv'
     const expected =
@@ -147,7 +156,7 @@ describe('findUv', () => {
       throw new Error('ENOENT')
     }
     await expect(findUv(runner)).rejects.toThrow(/https:\/\/docs\.astral\.sh\/uv\//)
-    await expect(findUv(runner)).rejects.toThrow(/OPENTRONS_ANALYZE_UV_PATH/)
+    await expect(findUv(runner)).rejects.toThrow(/PROTOCOL_ANALYZE_UV_PATH/)
   })
 })
 
@@ -188,7 +197,7 @@ describe('ensureAnalyzer', () => {
     const tmpVenvDir = calls[1]?.args[3]
     expect(tmpVenvDir).toBeDefined()
     expect(path.basename(tmpVenvDir!)).toBe('.venv')
-    expect(calls.map(call => [call.command, call.args[0], call.args[1]])).toEqual([
+    expect(calls.map((call) => [call.command, call.args[0], call.args[1]])).toEqual([
       ['uv', '--version', undefined],
       ['uv', 'venv', '--python'],
       ['uv', 'pip', 'install'],
@@ -204,7 +213,7 @@ describe('ensureAnalyzer', () => {
     ])
 
     const marker = JSON.parse(
-      await fs.readFile(path.join(finalDir, '.ready.json'), 'utf8')
+      await fs.readFile(path.join(finalDir, '.ready.json'), 'utf8'),
     ) as ReadyMarker
     expect(marker).toMatchObject({
       schemaVersion: 1,
@@ -230,7 +239,11 @@ describe('ensureAnalyzer', () => {
     })
 
     await expect(
-      ensureAnalyzer(ot2, { cacheRoot: cache, runCommand: runner, logger: createLogger({ write: () => {} }) })
+      ensureAnalyzer(ot2, {
+        cacheRoot: cache,
+        runCommand: runner,
+        logger: createLogger({ write: () => {} }),
+      }),
     ).rejects.toThrow(/pip failed/)
 
     expect(await fs.readdir(path.join(cache, 'analyzers'))).toEqual([])
@@ -244,7 +257,7 @@ describe('ensureAnalyzer', () => {
     })
     expect(result).toBe(pythonBinary(path.join(cache, 'analyzers', profileDirName(ot2), '.venv')))
     expect(calls.length).toBeGreaterThan(0)
-    expect(second.calls.some(call => call.args[0] === 'venv')).toBe(true)
+    expect(second.calls.some((call) => call.args[0] === 'venv')).toBe(true)
   })
 
   it('rejects a build whose installed version does not match the manifest', async () => {
@@ -252,7 +265,11 @@ describe('ensureAnalyzer', () => {
     const { runner } = createFakeRunner({ verifyStdout: '0.0.0\n' })
 
     await expect(
-      ensureAnalyzer(ot2, { cacheRoot: cache, runCommand: runner, logger: createLogger({ write: () => {} }) })
+      ensureAnalyzer(ot2, {
+        cacheRoot: cache,
+        runCommand: runner,
+        logger: createLogger({ write: () => {} }),
+      }),
     ).rejects.toThrow(/バージョンが一致しません/)
 
     expect(await fs.readdir(path.join(cache, 'analyzers'))).toEqual([])
@@ -270,12 +287,9 @@ describe('ensureAnalyzer', () => {
       logger: createLogger({ write: () => {} }),
     })
 
-    expect(calls.some(call => call.args[0] === 'venv')).toBe(true)
+    expect(calls.some((call) => call.args[0] === 'venv')).toBe(true)
     const marker = JSON.parse(
-      await fs.readFile(
-        path.join(cache, 'analyzers', profileDirName(ot2), '.ready.json'),
-        'utf8'
-      )
+      await fs.readFile(path.join(cache, 'analyzers', profileDirName(ot2), '.ready.json'), 'utf8'),
     ) as ReadyMarker
     expect(marker.packageVersion).toBe('9.0.0')
     expect(result).toBe(pythonBinary(path.join(cache, 'analyzers', profileDirName(ot2), '.venv')))
@@ -296,7 +310,7 @@ describe('ensureAnalyzer', () => {
         lockTimeoutMs: 30,
         lockRetryMs: 5,
         logger: createLogger({ write: () => {} }),
-      })
+      }),
     ).rejects.toThrow(/ロックを取得できません/)
     expect(calls).toEqual([])
   })
@@ -333,7 +347,7 @@ describe('ensureAnalyzer', () => {
     })
 
     expect(await fs.readdir(analyzersDir)).toEqual(
-      expect.arrayContaining([profileDirName(ot2), '.tmp-flex-keep'])
+      expect.arrayContaining([profileDirName(ot2), '.tmp-flex-keep']),
     )
     expect(await fs.readdir(analyzersDir)).not.toContain('.tmp-ot2-stale')
   })
@@ -343,20 +357,32 @@ describe('ensureAnalyzer', () => {
     const { runner, calls } = createFakeRunner({
       async onCommand(command, args) {
         if (command === 'uv' && args[0] === 'pip') {
-          await new Promise(resolve => setTimeout(resolve, 50))
+          await new Promise((resolve) => setTimeout(resolve, 50))
         }
       },
     })
     const logger = createLogger({ write: () => {} })
 
     const [first, second] = await Promise.all([
-      ensureAnalyzer(ot2, { cacheRoot: cache, runCommand: runner, lockTimeoutMs: 2000, lockRetryMs: 5, logger }),
-      ensureAnalyzer(ot2, { cacheRoot: cache, runCommand: runner, lockTimeoutMs: 2000, lockRetryMs: 5, logger }),
+      ensureAnalyzer(ot2, {
+        cacheRoot: cache,
+        runCommand: runner,
+        lockTimeoutMs: 2000,
+        lockRetryMs: 5,
+        logger,
+      }),
+      ensureAnalyzer(ot2, {
+        cacheRoot: cache,
+        runCommand: runner,
+        lockTimeoutMs: 2000,
+        lockRetryMs: 5,
+        logger,
+      }),
     ])
 
     expect(first).toBe(second)
-    expect(calls.filter(call => call.args[0] === 'venv')).toHaveLength(1)
-    expect(calls.filter(call => call.args[0] === 'pip')).toHaveLength(1)
+    expect(calls.filter((call) => call.args[0] === 'venv')).toHaveLength(1)
+    expect(calls.filter((call) => call.args[0] === 'pip')).toHaveLength(1)
   })
 
   it('always releases the lock when the build fails', async () => {
@@ -370,7 +396,7 @@ describe('ensureAnalyzer', () => {
         cacheRoot: cache,
         runCommand: runner,
         logger: createLogger({ write: () => {} }),
-      })
+      }),
     ).rejects.toThrow(/boom/)
     expect(await exists(path.join(cache, 'locks', `${profileDirName(ot2)}.lock`))).toBe(false)
   })
@@ -447,11 +473,7 @@ describe('cleanCache', () => {
     await fs.writeFile(path.join(lockDir, `${profileDirName(ANALYZERS.flex)}.lock`), 'x')
 
     const removed = await cleanCache('ot2', { cacheRoot: cache })
-    expect(removed).toEqual([
-      oldOt2Dir,
-      ot2Dir,
-      path.join(lockDir, `${profileDirName(ot2)}.lock`),
-    ])
+    expect(removed).toEqual([oldOt2Dir, ot2Dir, path.join(lockDir, `${profileDirName(ot2)}.lock`)])
     expect(await exists(ot2Dir)).toBe(false)
     expect(await exists(oldOt2Dir)).toBe(false)
     expect(await exists(flexDir)).toBe(true)
@@ -474,16 +496,17 @@ describe('validatePythonExecutable', () => {
     await writeExecutable(executable)
     await expect(validatePythonExecutable(executable)).resolves.toBeUndefined()
     await expect(validatePythonExecutable(path.join(dir, 'missing'))).rejects.toThrow(
-      /見つからないか実行できません/
+      /見つからないか実行できません/,
     )
     await expect(validatePythonExecutable(dir)).rejects.toThrow(/見つからないか実行できません/)
+  })
 
-    if (process.platform !== 'win32') {
-      const plain = path.join(dir, 'plain')
-      await fs.writeFile(plain, '#!/bin/sh\n')
-      await fs.chmod(plain, 0o644)
-      await expect(validatePythonExecutable(plain)).rejects.toThrow(/見つからないか実行できません/)
-    }
+  it.skipIf(process.platform === 'win32')('rejects a non-executable file', async () => {
+    const dir = await makeTempDir()
+    const plain = path.join(dir, 'plain')
+    await fs.writeFile(plain, '#!/bin/sh\n')
+    await fs.chmod(plain, 0o644)
+    await expect(validatePythonExecutable(plain)).rejects.toThrow(/見つからないか実行できません/)
   })
 })
 
@@ -496,13 +519,13 @@ describe('runCommand', () => {
 
   it('rejects with exit code and stderr detail on failure', async () => {
     await expect(
-      runCommand(process.execPath, ['-e', "console.error('bad'); process.exit(3)"])
+      runCommand(process.execPath, ['-e', "console.error('bad'); process.exit(3)"]),
     ).rejects.toThrow(/exit 3[\s\S]*bad/)
   })
 
   it('rejects when the executable is missing', async () => {
     await expect(runCommand('/definitely/missing-command', [])).rejects.toThrow(
-      /コマンドを実行できません/
+      /コマンドを実行できません/,
     )
   })
 })

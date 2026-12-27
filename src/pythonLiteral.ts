@@ -327,7 +327,7 @@ class LiteralParser {
     const start = this.pos
     while (!this.eof()) {
       const ch = this.peek()
-      if (/[0-9a-zA-Z_.+\-]/.test(ch)) {
+      if (/[0-9a-zA-Z_.+-]/.test(ch)) {
         this.pos++
         continue
       }
@@ -463,7 +463,10 @@ function findAssignmentSites(source: string): AssignmentSite[] {
   return sites
 }
 
-function parseLiteralAt(source: string, start: number): { ok: true; value: unknown } | { ok: false } {
+function parseLiteralAt(
+  source: string,
+  start: number,
+): { ok: true; value: unknown } | { ok: false } {
   try {
     const parser = new LiteralParser(source, start)
     const value = parser.parseValue()
@@ -479,7 +482,12 @@ export function extractPythonStaticInfo(source: string): PythonStaticInfo {
   const info: PythonStaticInfo = { metadata: null, requirements: null }
   for (const site of findAssignmentSites(source)) {
     const parsed = parseLiteralAt(source, site.valueStart)
-    if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null || Array.isArray(parsed.value)) {
+    if (
+      !parsed.ok ||
+      typeof parsed.value !== 'object' ||
+      parsed.value === null ||
+      Array.isArray(parsed.value)
+    ) {
       info[site.name] = null
       continue
     }

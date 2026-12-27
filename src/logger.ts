@@ -3,13 +3,17 @@ export interface Logger {
   debug(message: string): void
 }
 
-export function createLogger(options: {
-  verbose?: boolean
-  write?: (chunk: string) => void
-} = {}): Logger {
-  const write = options.write ?? ((chunk: string) => {
-    process.stderr.write(chunk)
-  })
+export function createLogger(
+  options: {
+    verbose?: boolean
+    write?: (chunk: string) => void
+  } = {},
+): Logger {
+  const write =
+    options.write ??
+    ((chunk: string) => {
+      process.stderr.write(chunk)
+    })
   const verbose = options.verbose ?? false
   return {
     info(message: string) {

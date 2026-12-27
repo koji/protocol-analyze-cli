@@ -1,71 +1,73 @@
 # Protocol Analyze CLI
 
-Opentrons の Python / JSON プロトコルを、Flex 用と OT-2 用の固定バージョン analyzer で解析する TypeScript 製 CLI です。
+A TypeScript CLI that analyzes Opentrons Python and JSON protocols with pinned Flex and OT-2 analyzers.
 
 - Flex: `opentrons==10.2.0`
 - OT-2: `opentrons==9.0.0`
-- Python 環境は初回実行時に `uv` で構築し、OS のキャッシュディレクトリに保存します
-- 初回構築後はオフラインで動作します
+- The Python environment is created with `uv` on first use and stored in the OS cache directory
+- After the first setup, it works offline
 
-## 必要環境
+## Requirements
 
-- Node.js 20 以上
-- `uv`（PATH 上にあるか、`OPENTRONS_ANALYZE_UV_PATH` で指定）
+- Node.js 20 or later
+- `uv` on `PATH`, or its executable specified with `PROTOCOL_ANALYZE_UV_PATH`
 
-## ビルド
+## Build
 
 ```bash
 pnpm install
 pnpm build
 ```
 
-`opentrons-analyze` コマンドは `dist/cli.js` に出力されます。
+The `protocol-analyze` command is emitted to `dist/cli.js`.
 
-## 使い方
-
-```bash
-# プロトコルを解析して analysis JSON を stdout に出す
-opentrons-analyze analyze protocol.py --json-output -
-
-# 出力をファイルに書く / --check で検証する
-opentrons-analyze analyze protocol.py --json-output result.json
-opentrons-analyze analyze protocol.py --check
-
-# robotType を自動判定できない場合（複数候補、zip バンドルなど）は明示する
-opentrons-analyze analyze bundle.zip --robot-type flex --json-output -
-
-# 既存の Python 環境を使う
-opentrons-analyze analyze protocol.py --flex-python /path/to/python --json-output -
-```
-
-### サブコマンド
+## Usage
 
 ```bash
-opentrons-analyze env setup            # flex / ot2 の両方を事前構築
-opentrons-analyze env status           # キャッシュと python -c の状態を表示
-opentrons-analyze env clean --yes      # キャッシュ全体を削除
-opentrons-analyze env clean --profile ot2 --yes
+# Analyze a protocol and write the analysis JSON to stdout
+protocol-analyze analyze protocol.py --json-output -
+
+# Write output to a file / validate with --check
+protocol-analyze analyze protocol.py --json-output result.json
+protocol-analyze analyze protocol.py --check
+
+# Specify robotType when it cannot be detected automatically (multiple candidates, zip bundles, etc.)
+protocol-analyze analyze bundle.zip --robot-type flex --json-output -
+
+# Use an existing Python environment
+protocol-analyze analyze protocol.py --flex-python /path/to/python --json-output -
 ```
 
-### 主なオプション
+### Subcommands
 
-| オプション | 説明 |
+```bash
+protocol-analyze env setup            # Pre-build both flex and ot2 environments
+protocol-analyze env status           # Show cache status and python -c results
+protocol-analyze env clean --yes      # Delete the whole analyzer cache
+protocol-analyze env clean --profile ot2 --yes
+```
+
+### Main options
+
+| Option | Description |
 |---|---|
-| `--json-output <path \| ->` | analysis JSON の出力先（`-` で stdout） |
-| `--human-json-output <path \| ->` | human-readable JSON の出力先 |
-| `--check` | 解析結果を検証する |
-| `--rtp-values <path>` / `--rtp-files <path>` | Python CLI へそのまま転送 |
-| `--log-output <path>` / `--log-level <level>` | Python CLI へそのまま転送 |
-| `--leaks` / `--leaks-debug` | Python CLI へそのまま転送 |
-| `--robot-type ot2\|flex` | robotType の自動判定を上書き |
-| `--flex-python <path>` / `--ot2-python <path>` | 指定した Python 実行ファイルを使う |
-| `--verbose` | ラッパー自身の診断ログを stderr に出す |
+| `--json-output <path \| ->` | Destination for the analysis JSON (`-` for stdout) |
+| `--human-json-output <path \| ->` | Destination for the human-readable JSON |
+| `--check` | Validate the analysis result |
+| `--rtp-values <path>` / `--rtp-files <path>` | Forwarded to the Python CLI |
+| `--log-output <path>` / `--log-level <level>` | Forwarded to the Python CLI |
+| `--leaks` / `--leaks-debug` | Forwarded to the Python CLI |
+| `--robot-type ot2\|flex` | Override automatic robotType detection |
+| `--flex-python <path>` / `--ot2-python <path>` | Use the specified Python executable |
+| `--verbose` | Write wrapper diagnostics to stderr |
 
-ラッパー固有のエラー（`uv` 不在、環境構築失敗、robotType 判定不能など）は終了コード `2` で返します。analyzer の終了コードはそのまま返します。
+Wrapper-specific errors (`uv` missing, environment build failure, undetectable robotType, etc.) exit with code `2`. The analyzer's exit code is returned as-is.
 
-## 開発
+## Development
 
 ```bash
 pnpm typecheck
 pnpm test
+pnpm lint
+pnpm format:check
 ```

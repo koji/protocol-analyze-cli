@@ -32,7 +32,7 @@ export function validateApiVersion(robotType: RobotType, apiVersion: string | nu
   if (robotType === 'OT-2 Standard' && minor > 28) {
     throw new Error(
       `OT-2 は API 2.28 までです (指定: ${apiVersion})。` +
-        'Flex 用プロトコルなら robotType を Flex に設定してください。'
+        'Flex 用プロトコルなら robotType を Flex に設定してください。',
     )
   }
 }
@@ -43,7 +43,7 @@ export function validateSchemaVersion(schemaVersion: number | null): void {
   }
   if (!Number.isInteger(schemaVersion) || schemaVersion < 6 || schemaVersion > 8) {
     throw new Error(
-      `JSON プロトコルの schemaVersion がサポート範囲外です: ${schemaVersion} (対応: 6〜8)`
+      `JSON プロトコルの schemaVersion がサポート範囲外です: ${schemaVersion} (対応: 6〜8)`,
     )
   }
 }
@@ -168,19 +168,19 @@ export async function detectRobotType(options: CliOptions): Promise<DetectionRes
   }
 
   if (candidates.length === 0) {
-    if (options.inputs.some(input => input.toLowerCase().endsWith('.zip'))) {
+    if (options.inputs.some((input) => input.toLowerCase().endsWith('.zip'))) {
       throw new Error(
-        'zip プロトコルバンドルは自動判定に対応していません。--robot-type ot2|flex を指定してください。'
+        'zip プロトコルバンドルは自動判定に対応していません。--robot-type ot2|flex を指定してください。',
       )
     }
     throw new Error(
-      'プロトコル候補が見つかりませんでした。--robot-type ot2|flex を指定してください。'
+      'プロトコル候補が見つかりませんでした。--robot-type ot2|flex を指定してください。',
     )
   }
   if (candidates.length > 1) {
-    const list = candidates.map(candidate => `  - ${candidate.filePath}`).join('\n')
+    const list = candidates.map((candidate) => `  - ${candidate.filePath}`).join('\n')
     throw new Error(
-      `プロトコル候補が複数あります:\n${list}\n--robot-type ot2|flex で使用するプロファイルを指定してください。`
+      `プロトコル候補が複数あります:\n${list}\n--robot-type ot2|flex で使用するプロファイルを指定してください。`,
     )
   }
 

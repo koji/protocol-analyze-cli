@@ -37,7 +37,7 @@ interface CliValues {
 async function handleAnalyze(
   positionals: string[],
   values: CliValues,
-  log: Logger
+  log: Logger,
 ): Promise<number> {
   if (positionals.length === 0) {
     throw new Error('解析するプロトコルファイルを指定してください')
@@ -69,7 +69,7 @@ async function handleAnalyze(
     `robotType=${detection.robotType} profile=${detection.profile}` +
       (detection.apiVersion != null ? ` apiLevel=${detection.apiVersion}` : '') +
       (detection.schemaVersion != null ? ` schemaVersion=${detection.schemaVersion}` : '') +
-      (detection.message != null ? ` (${detection.message})` : '')
+      (detection.message != null ? ` (${detection.message})` : ''),
   )
 
   let python: string
@@ -93,13 +93,13 @@ async function handleAnalyze(
 async function handleEnvCommand(
   positionals: string[],
   values: CliValues,
-  log: Logger
+  log: Logger,
 ): Promise<number> {
   const subcommand = positionals[0]
   if (subcommand === 'setup') {
     for (const spec of [ANALYZERS.flex, ANALYZERS.ot2]) {
       const python = await ensureAnalyzer(spec, { logger: log })
-      log.info(`[opentrons-analyze] ${spec.profile}: ready (${python})`)
+      log.info(`[protocol-analyze] ${spec.profile}: ready (${python})`)
     }
     return 0
   }
@@ -108,11 +108,13 @@ async function handleEnvCommand(
       const status = await getProfileStatus(spec)
       if (status.ready) {
         const result =
-          status.error == null ? `opentrons ${status.version}` : `python check failed: ${status.error}`
+          status.error == null
+            ? `opentrons ${status.version}`
+            : `python check failed: ${status.error}`
         process.stdout.write(`${status.profile}: ready ${status.dir} (${result})\n`)
       } else {
         process.stdout.write(
-          `${status.profile}: not ready ${status.dir} (${status.error ?? 'unknown'})\n`
+          `${status.profile}: not ready ${status.dir} (${status.error ?? 'unknown'})\n`,
         )
       }
     }

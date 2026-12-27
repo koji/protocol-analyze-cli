@@ -20,7 +20,7 @@ export interface CommandOptions {
 export type CommandRunner = (
   command: string,
   args: string[],
-  options?: CommandOptions
+  options?: CommandOptions,
 ) => Promise<CommandResult>
 
 export const runCommand: CommandRunner = (command, args, options = {}) =>
@@ -41,12 +41,12 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
     child.stderr?.on('data', (chunk: string) => {
       stderr += chunk
     })
-    child.on('error', error => {
+    child.on('error', (error) => {
       if (settled) return
       settled = true
       reject(new Error(`コマンドを実行できません: ${command} (${error.message})`))
     })
-    child.on('close', code => {
+    child.on('close', (code) => {
       if (settled) return
       settled = true
       if (code === 0) {
@@ -57,26 +57,26 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
       reject(
         new Error(
           `${command} ${args.join(' ')} が失敗しました (exit ${code ?? 'unknown'})` +
-            (detail ? `: ${detail}` : '')
-        )
+            (detail ? `: ${detail}` : ''),
+        ),
       )
     })
   })
 
 export function cacheRoot(): string {
   if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Caches', 'opentrons-analyze')
+    return path.join(os.homedir(), 'Library', 'Caches', 'protocol-analyze')
   }
   if (process.platform === 'win32') {
     return path.join(
       process.env['LOCALAPPDATA'] ?? path.join(os.homedir(), 'AppData', 'Local'),
-      'opentrons-analyze',
-      'Cache'
+      'protocol-analyze',
+      'Cache',
     )
   }
   return path.join(
     process.env['XDG_CACHE_HOME'] ?? path.join(os.homedir(), '.cache'),
-    'opentrons-analyze'
+    'protocol-analyze',
   )
 }
 
@@ -92,14 +92,14 @@ export function pythonBinary(venvDir: string): string {
 }
 
 export async function findUv(runner: CommandRunner = runCommand): Promise<string> {
-  const candidate = process.env['OPENTRONS_ANALYZE_UV_PATH'] ?? 'uv'
+  const candidate = process.env['PROTOCOL_ANALYZE_UV_PATH'] ?? 'uv'
   try {
     await runner(candidate, ['--version'])
     return candidate
   } catch {
     throw new Error(
       'uv が見つかりません。https://docs.astral.sh/uv/ からインストールするか、' +
-        'OPENTRONS_ANALYZE_UV_PATH で実行パスを指定してください。'
+        'PROTOCOL_ANALYZE_UV_PATH で実行パスを指定してください。',
     )
   }
 }
@@ -108,7 +108,7 @@ const DEFAULT_LOCK_TIMEOUT_MS = 10 * 60 * 1000
 const DEFAULT_LOCK_RETRY_MS = 250
 
 function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms))
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 async function readLockPid(lockPath: string): Promise<number | null> {
@@ -132,7 +132,7 @@ function isProcessAlive(pid: number): boolean {
 
 export async function acquireLock(
   lockPath: string,
-  options: { timeoutMs: number; retryMs: number }
+  options: { timeoutMs: number; retryMs: number },
 ): Promise<() => Promise<void>> {
   await fs.mkdir(path.dirname(lockPath), { recursive: true })
   const deadline = Date.now() + options.timeoutMs
@@ -156,7 +156,7 @@ export async function acquireLock(
       }
       if (Date.now() >= deadline) {
         throw new Error(
-          `環境構築のロックを取得できませんでした (${lockPath})。別のプロセスが構築中の可能性があります。`
+          `環境構築のロックを取得できませんでした (${lockPath})。別のプロセスが構築中の可能性があります。`,
         )
       }
       await sleep(options.retryMs)
@@ -228,7 +228,7 @@ function commandOptions(options: EnsureAnalyzerOptions): CommandOptions {
 
 export async function ensureAnalyzer(
   spec: AnalyzerSpec,
-  options: EnsureAnalyzerOptions = {}
+  options: EnsureAnalyzerOptions = {},
 ): Promise<string> {
   const log = options.logger ?? defaultLogger
   const runner = options.runCommand ?? runCommand
@@ -252,8 +252,8 @@ export async function ensureAnalyzer(
 
     const uv = options.uvPath ?? (await findUv(runner))
     log.info(
-      `[opentrons-analyze] ${spec.profile} 用 analyzer を構築しています ` +
-        `(${spec.packageName}==${spec.version}, Python ${spec.python})`
+      `[protocol-analyze] ${spec.profile} 用 analyzer を構築しています ` +
+        `(${spec.packageName}==${spec.version}, Python ${spec.python})`,
     )
     await fs.mkdir(analyzersDir, { recursive: true })
     const tmpPrefix = `.tmp-${spec.profile}-`
@@ -266,26 +266,22 @@ export async function ensureAnalyzer(
     try {
       const venvDir = path.join(tmpDir, '.venv')
       const python = pythonBinary(venvDir)
-      await runner(
-        uv,
-        ['venv', '--python', spec.python, venvDir],
-        commandOptions(options)
-      )
+      await runner(uv, ['venv', '--python', spec.python, venvDir], commandOptions(options))
       await runner(
         uv,
         ['pip', 'install', '--python', python, `${spec.packageName}==${spec.version}`],
-        commandOptions(options)
+        commandOptions(options),
       )
       const verification = await runner(
         python,
         ['-c', 'import opentrons; print(opentrons.__version__)'],
-        commandOptions(options)
+        commandOptions(options),
       )
       const installedVersion = verification.stdout.trim()
       if (installedVersion !== spec.version) {
         throw new Error(
           `インストールされた ${spec.packageName} のバージョンが一致しません: ` +
-            `期待 ${spec.version}, 実際 ${installedVersion || '(不明)'}`
+            `期待 ${spec.version}, 実際 ${installedVersion || '(不明)'}`,
         )
       }
       const marker: ReadyMarker = {
@@ -299,7 +295,7 @@ export async function ensureAnalyzer(
       await writeReadyMarker(tmpDir, marker)
       await fs.rm(finalDir, { recursive: true, force: true })
       await fs.rename(tmpDir, finalDir)
-      log.info(`[opentrons-analyze] ${spec.profile} 用 analyzer の構築が完了しました`)
+      log.info(`[protocol-analyze] ${spec.profile} 用 analyzer の構築が完了しました`)
       return pythonBinary(path.join(finalDir, '.venv'))
     } catch (error) {
       await fs.rm(tmpDir, { recursive: true, force: true })
@@ -327,14 +323,13 @@ export interface ProfileStatusOptions {
 
 export async function getProfileStatus(
   spec: AnalyzerSpec,
-  options: ProfileStatusOptions = {}
+  options: ProfileStatusOptions = {},
 ): Promise<ProfileStatus> {
   const base = options.cacheRoot ?? cacheRoot()
   const dir = path.join(base, 'analyzers', profileDirName(spec))
   const pythonPath = pythonBinary(path.join(dir, '.venv'))
   const marker = await readReadyMarker(dir)
-  const ready =
-    marker != null && readyMarkerMatches(marker, spec) && (await fileExists(pythonPath))
+  const ready = marker != null && readyMarkerMatches(marker, spec) && (await fileExists(pythonPath))
   if (!ready) {
     return {
       profile: spec.profile,
@@ -353,7 +348,7 @@ export async function getProfileStatus(
     const result = await runner(
       pythonPath,
       ['-c', 'import opentrons; print(opentrons.__version__)'],
-      options.env !== undefined ? { env: options.env } : {}
+      options.env !== undefined ? { env: options.env } : {},
     )
     return {
       profile: spec.profile,
@@ -377,7 +372,7 @@ export async function getProfileStatus(
 
 export async function cleanCache(
   target: RobotProfile | 'all',
-  options: { cacheRoot?: string } = {}
+  options: { cacheRoot?: string } = {},
 ): Promise<string[]> {
   const base = options.cacheRoot ?? cacheRoot()
   const removed: string[] = []
@@ -425,8 +420,6 @@ export async function validatePythonExecutable(pythonPath: string): Promise<void
     if (!stat.isFile()) throw new Error('not a file')
     await fs.access(pythonPath, fsConstants.X_OK)
   } catch {
-    throw new Error(
-      `指定された Python 実行ファイルが見つからないか実行できません: ${pythonPath}`
-    )
+    throw new Error(`指定された Python 実行ファイルが見つからないか実行できません: ${pythonPath}`)
   }
 }

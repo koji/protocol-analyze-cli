@@ -4,7 +4,7 @@
   "description": "Analyze Opentrons Python and JSON protocols with pinned Flex and OT-2 analyzers",
   "main": "./dist/cli.js",
   "bin": {
-    "opentrons-analyze": "./dist/cli.js"
+    "protocol-analyze": "./dist/cli.js"
   },
   "files": [
     "dist"
@@ -15,8 +15,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "oxlint src tests vitest.config.ts",
+    "fmt": "oxfmt src tests vitest.config.ts",
+    "fmt:check": "oxfmt --check src tests vitest.config.ts"
   },
+  "packageManager": "pnpm@12.30.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/koji/protocol-analyze-cli.git"
@@ -29,6 +33,8 @@
   "homepage": "https://github.com/koji/protocol-analyze-cli#readme",
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }

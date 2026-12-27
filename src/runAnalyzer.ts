@@ -60,11 +60,7 @@ function exitCodeForSignal(signal: NodeJS.Signals): number {
   return 128 + (signals[signal] ?? 0)
 }
 
-function spawnAndPipeToStderr(
-  python: string,
-  args: string[],
-  io: AnalyzerIO
-): Promise<number> {
+function spawnAndPipeToStderr(python: string, args: string[], io: AnalyzerIO): Promise<number> {
   return new Promise((resolve, reject) => {
     const child = spawn(python, args, { stdio: ['ignore', 'pipe', 'pipe'] })
     let settled = false
@@ -92,7 +88,7 @@ function spawnAndPipeToStderr(
     child.stderr?.on('data', (chunk: Buffer) => {
       io.writeStderr(chunk)
     })
-    child.on('error', error => {
+    child.on('error', (error) => {
       if (settled) return
       settled = true
       cleanup()
@@ -128,9 +124,9 @@ export async function runAnalyzer(
   python: string,
   options: CliOptions,
   logger: Logger,
-  io: AnalyzerIO = defaultIO
+  io: AnalyzerIO = defaultIO,
 ): Promise<number> {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'opentrons-analyze-'))
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'protocol-analyze-'))
   const tempOutputs: TempOutputs = {
     jsonStdout: options.jsonOutput === '-',
     humanStdout: options.humanJsonOutput === '-',

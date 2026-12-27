@@ -29,7 +29,7 @@ async function writeTempFile(name: string, content: string, dir?: string): Promi
 }
 
 afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })))
+  await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })))
 })
 
 function options(inputs: string[], extra: Partial<CliOptions> = {}): CliOptions {
@@ -117,17 +117,17 @@ describe('detectFromPython', () => {
       source: 'python',
     })
     expect(
-      detectFromPython({ metadata: null, requirements: { robotType: 'Flex', apiLevel: '2.15' } })
+      detectFromPython({ metadata: null, requirements: { robotType: 'Flex', apiLevel: '2.15' } }),
     ).toMatchObject({ profile: 'flex', robotType: 'OT-3 Standard', apiVersion: '2.15' })
     expect(
-      detectFromPython({ metadata: null, requirements: { robotType: 'OT-3', apiLevel: '2.16' } })
+      detectFromPython({ metadata: null, requirements: { robotType: 'OT-3', apiLevel: '2.16' } }),
     ).toMatchObject({ profile: 'flex', robotType: 'OT-3 Standard' })
   })
 
   it('rejects missing apiLevel and incompatible api versions', () => {
     expect(() => detectFromPython({ metadata: null, requirements: {} })).toThrow(/apiLevel/)
     expect(() =>
-      detectFromPython({ metadata: null, requirements: { robotType: 'Flex', apiLevel: '2.14' } })
+      detectFromPython({ metadata: null, requirements: { robotType: 'Flex', apiLevel: '2.14' } }),
     ).toThrow(/Flex は API 2\.15 以上/)
   })
 })
@@ -136,7 +136,7 @@ describe('detectRobotType with files', () => {
   it('detects JSON protocol from a file', async () => {
     const file = await writeTempFile(
       'protocol.json',
-      JSON.stringify({ schemaVersion: 8, robot: { model: 'OT-3 Standard' }, commands: [] })
+      JSON.stringify({ schemaVersion: 8, robot: { model: 'OT-3 Standard' }, commands: [] }),
     )
     const result = await detectRobotType(options([file]))
     expect(result).toEqual({
@@ -156,7 +156,7 @@ describe('detectRobotType with files', () => {
     await writeTempFile(
       'protocol.py',
       'metadata = {"protocolName": "p"}\nrequirements = {"robotType": "Flex", "apiLevel": "2.20"}\ndef run(protocol):\n    pass\n',
-      path.join(dir, 'nested')
+      path.join(dir, 'nested'),
     )
     const result = await detectRobotType(options([dir]))
     expect(result.profile).toBe('flex')
@@ -183,22 +183,20 @@ describe('detectRobotType with files', () => {
 
   it('reports missing input paths', async () => {
     await expect(
-      detectRobotType(options(['/definitely/does/not/exist/protocol.py']))
+      detectRobotType(options(['/definitely/does/not/exist/protocol.py'])),
     ).rejects.toThrow(/入力パスが見つかりません/)
   })
 
   it('rejects out-of-range JSON schema versions', async () => {
     const file = await writeTempFile(
       'protocol.json',
-      JSON.stringify({ schemaVersion: 9, robot: { model: 'OT-3 Standard' }, commands: [] })
+      JSON.stringify({ schemaVersion: 9, robot: { model: 'OT-3 Standard' }, commands: [] }),
     )
     await expect(detectRobotType(options([file]))).rejects.toThrow(/サポート範囲外/)
   })
 
   it('uses --robot-type override without inspecting inputs', async () => {
-    const result = await detectRobotType(
-      options(['/no/such/input'], { robotTypeOverride: 'flex' })
-    )
+    const result = await detectRobotType(options(['/no/such/input'], { robotTypeOverride: 'flex' }))
     expect(result).toMatchObject({
       profile: 'flex',
       robotType: 'OT-3 Standard',

@@ -96,13 +96,13 @@ line2""",
     ]
     for (const source of sources) {
       const info = extractPythonStaticInfo(source)
-      expect(info.metadata, source).toBeNull()
+      expect(info.metadata).toBeNull()
     }
   })
 
   it('keeps the valid section when only one section is non-literal', () => {
     const info = extractPythonStaticInfo(
-      'metadata = {"name": some_call()}\nrequirements = {"apiLevel": "2.15"}'
+      'metadata = {"name": some_call()}\nrequirements = {"apiLevel": "2.15"}',
     )
     expect(info.metadata).toBeNull()
     expect(info.requirements).toEqual({ apiLevel: '2.15' })
@@ -155,7 +155,7 @@ def run(protocol):
 
   it('parses an assignment followed by an inline comment and another statement on the same line', () => {
     const info = extractPythonStaticInfo(
-      'metadata = {"x": 1} # comment\nrequirements = {"apiLevel": "2.15"}; requirements = {"apiLevel": "2.16"}'
+      'metadata = {"x": 1} # comment\nrequirements = {"apiLevel": "2.15"}; requirements = {"apiLevel": "2.16"}',
     )
     expect(info.metadata).toEqual({ x: 1 })
     expect(info.requirements).toEqual({ apiLevel: '2.16' })
