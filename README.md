@@ -69,5 +69,14 @@ Wrapper-specific errors (`uv` missing, environment build failure, undetectable r
 pnpm typecheck
 pnpm test
 pnpm lint
-pnpm format:check
+pnpm fmt:check
 ```
+
+## Publishing
+
+```bash
+npm login
+pnpm publish:npm
+```
+
+`prepublishOnly` builds `dist/` before packing. Update `version` in `package.json` before publishing a new release.

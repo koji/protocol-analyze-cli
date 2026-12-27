@@ -4,7 +4,7 @@
   "description": "Analyze Opentrons Python and JSON protocols with pinned Flex and OT-2 analyzers",
   "main": "./dist/cli.js",
   "bin": {
-    "protocol-analyze": "./dist/cli.js"
+    "protocol-analyze": "dist/cli.js"
   },
   "files": [
     "dist"
@@ -18,7 +18,9 @@
     "test": "vitest run",
     "lint": "oxlint src tests vitest.config.ts",
     "fmt": "oxfmt src tests vitest.config.ts",
-    "fmt:check": "oxfmt --check src tests vitest.config.ts"
+    "fmt:check": "oxfmt --check src tests vitest.config.ts",
+    "prepublishOnly": "pnpm build",
+    "publish:npm": "npm publish"
   },
   "packageManager": "pnpm@12.30.1",
   "repository": {
