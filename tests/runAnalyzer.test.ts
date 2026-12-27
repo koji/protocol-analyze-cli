@@ -323,6 +323,21 @@ process.kill(process.pid, 'SIGINT')
     expect(code).toBe(130)
   })
 
+  it('rejects when the analyzer succeeds without creating the stdout output file', async () => {
+    const dir = await makeTempDir()
+    const shim = await createShim(
+      dir,
+      'fake-python.cjs',
+      `
+process.exit(0)
+`,
+    )
+    const captured = captureIO()
+    await expect(
+      runAnalyzer(shim, baseOptions({ jsonOutput: '-' }), silentLogger(), captured.io),
+    ).rejects.toThrow(/JSON 出力が生成されませんでした/)
+  })
+
   it('rejects when the python executable cannot be started', async () => {
     await expect(
       runAnalyzer(

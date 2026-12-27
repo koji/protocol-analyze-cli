@@ -25,8 +25,8 @@ async function writeFile(dir: string, name: string, content: string): Promise<st
   return target
 }
 
-async function createShim(dir: string, body: string): Promise<string> {
-  const target = path.join(dir, 'fake-python.cjs')
+async function createShim(dir: string, body: string, name = 'fake-python.cjs'): Promise<string> {
+  const target = path.join(dir, name)
   await fs.writeFile(target, `#!${process.execPath}\n${body}\n`)
   await fs.chmod(target, 0o755)
   return target
@@ -201,6 +201,66 @@ process.exit(255)
       runCli(['analyze', 'protocol.py', '--nope'], createLogger({ write: () => {} })),
     ).rejects.toThrow(/Unknown option/)
   })
+
+  it('rejects options that belong to the other command', async () => {
+    await expect(runCli(['analyze', 'protocol.py', '--profile', 'ot2'])).rejects.toThrow(
+      /Unknown option/,
+    )
+    await expect(runCli(['env', 'status', '--json-output', '-'])).rejects.toThrow(/Unknown option/)
+  })
+
+  it('prints help and version', async () => {
+    const output = captureOutput()
+    output.mock()
+
+    expect(await runCli(['--help'])).toBe(0)
+    expect(output.stdout()).toContain('Usage: protocol-analyze')
+    expect(await runCli(['analyze', '--help'])).toBe(0)
+    expect(await runCli(['--version'])).toBe(0)
+
+    const pkg = JSON.parse(
+      await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'),
+    ) as { version: string }
+    expect(output.stdout()).toContain(pkg.version)
+  })
+
+  it('validates the unselected python override and warns when it is unused', async () => {
+    const dir = await makeTempDir()
+    const protocol = await writeFile(dir, 'protocol.py', ot2Protocol)
+    captureOutput().mock()
+
+    await expect(
+      runCli(
+        [
+          'analyze',
+          protocol,
+          '--flex-python',
+          path.join(dir, 'missing-python'),
+          '--ot2-python',
+          await createShim(dir, 'process.exit(0)', 'ot2-python.cjs'),
+          '--check',
+        ],
+        createLogger({ write: () => {} }),
+      ),
+    ).rejects.toThrow(/Python 実行ファイル/)
+
+    const messages: string[] = []
+    const logger = createLogger({ write: (chunk) => messages.push(chunk) })
+    const code = await runCli(
+      [
+        'analyze',
+        protocol,
+        '--ot2-python',
+        await createShim(dir, 'process.exit(0)', 'ot2-python-2.cjs'),
+        '--flex-python',
+        await createShim(dir, 'process.exit(0)', 'flex-python.cjs'),
+        '--check',
+      ],
+      logger,
+    )
+    expect(code).toBe(0)
+    expect(messages.join('')).toContain('--flex-python は使用されません')
+  })
 })
 
 describe('runCli env', () => {
@@ -227,12 +287,35 @@ describe('runCli env', () => {
     }
   })
 
-  it('prints status for both profiles', async () => {
+  it('prints status for both profiles without touching the host cache', async () => {
+    const cache = await makeTempDir()
     const output = captureOutput()
     output.mock()
-    const code = await runCli(['env', 'status'], createLogger({ write: () => {} }))
+    const code = await runCli(['env', 'status'], createLogger({ write: () => {} }), {
+      cacheRoot: cache,
+    })
     expect(code).toBe(0)
-    expect(output.stdout()).toContain('flex:')
-    expect(output.stdout()).toContain('ot2:')
+    expect(output.stdout()).toContain('flex: not ready')
+    expect(output.stdout()).toContain('ot2: not ready')
+  })
+
+  it('cleans only the selected profile in the injected cache', async () => {
+    const cache = await makeTempDir()
+    const analyzersDir = path.join(cache, 'analyzers')
+    const ot2Dir = path.join(analyzersDir, 'ot2-opentrons-9.0.0-py3.12-test')
+    const tmpOt2Dir = path.join(analyzersDir, '.tmp-ot2-opentrons-8.0.0-test')
+    const flexDir = path.join(analyzersDir, 'flex-opentrons-10.2.0-py3.12-test')
+    await fs.mkdir(ot2Dir, { recursive: true })
+    await fs.mkdir(tmpOt2Dir, { recursive: true })
+    await fs.mkdir(flexDir, { recursive: true })
+    const output = captureOutput()
+    output.mock()
+
+    const code = await runCli(['env', 'clean', '--profile', 'ot2', '--yes'], undefined, {
+      cacheRoot: cache,
+    })
+
+    expect(code).toBe(0)
+    expect(await fs.readdir(analyzersDir)).toEqual(['flex-opentrons-10.2.0-py3.12-test'])
   })
 })

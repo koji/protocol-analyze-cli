@@ -111,12 +111,14 @@ function spawnAndPipeToStderr(python: string, args: string[], io: AnalyzerIO): P
   })
 }
 
-async function copyIfExists(filePath: string, io: AnalyzerIO): Promise<void> {
+async function copyIfExists(filePath: string, io: AnalyzerIO): Promise<boolean> {
   try {
     const data = await fs.readFile(filePath)
     io.writeStdout(data)
+    return true
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return false
   }
 }
 
@@ -126,6 +128,7 @@ export async function runAnalyzer(
   logger: Logger,
   io: AnalyzerIO = defaultIO,
 ): Promise<number> {
+  validateAnalyzerOptions(options)
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'protocol-analyze-'))
   const tempOutputs: TempOutputs = {
     jsonStdout: options.jsonOutput === '-',
@@ -138,8 +141,22 @@ export async function runAnalyzer(
     const args = buildAnalyzerArgs(options, tempOutputs)
     logger.debug(`exec: ${python} ${args.join(' ')}`)
     const code = await spawnAndPipeToStderr(python, args, io)
-    if (tempOutputs.jsonStdout) await copyIfExists(tempOutputs.jsonPath, io)
-    if (tempOutputs.humanStdout) await copyIfExists(tempOutputs.humanPath, io)
+    const copiedJson = tempOutputs.jsonStdout ? await copyIfExists(tempOutputs.jsonPath, io) : false
+    const copiedHuman = tempOutputs.humanStdout
+      ? await copyIfExists(tempOutputs.humanPath, io)
+      : false
+    if (code === 0) {
+      if (tempOutputs.jsonStdout && !copiedJson) {
+        throw new Error(
+          'analyzer は成功しましたが --json-output - の JSON 出力が生成されませんでした',
+        )
+      }
+      if (tempOutputs.humanStdout && !copiedHuman) {
+        throw new Error(
+          'analyzer は成功しましたが --human-json-output - の JSON 出力が生成されませんでした',
+        )
+      }
+    }
     return code
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true })

@@ -31,7 +31,6 @@ export interface CliOptions {
   robotTypeOverride?: RobotProfile
   flexPython?: string
   ot2Python?: string
-  mainFile?: string
   verbose?: boolean
 }
 

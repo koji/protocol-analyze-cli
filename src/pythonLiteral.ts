@@ -1,6 +1,10 @@
+export type StaticSectionStatus = 'missing' | 'parsed' | 'unparsed'
+
 export interface PythonStaticInfo {
   metadata: Record<string, unknown> | null
   requirements: Record<string, unknown> | null
+  metadataStatus: StaticSectionStatus
+  requirementsStatus: StaticSectionStatus
 }
 
 type AssignmentName = keyof PythonStaticInfo
@@ -335,6 +339,11 @@ class LiteralParser {
     }
     const token = this.source.slice(start, this.pos)
     const cleaned = token.replace(/_/g, '')
+    const sign = cleaned.startsWith('-') ? -1 : 1
+    const digits = cleaned.replace(/^[+-]/, '')
+    if (/^0[xX][0-9a-fA-F]+$/.test(digits)) return sign * Number.parseInt(digits.slice(2), 16)
+    if (/^0[oO][0-7]+$/.test(digits)) return sign * Number.parseInt(digits.slice(2), 8)
+    if (/^0[bB][01]+$/.test(digits)) return sign * Number.parseInt(digits.slice(2), 2)
     if (/^[+-]?\d+$/.test(cleaned)) return Number(cleaned)
     if (/^[+-]?(?:(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?)$/.test(cleaned)) {
       return Number(cleaned)
@@ -376,6 +385,41 @@ function skipString(source: string, start: number): number {
     i++
   }
   return i
+}
+
+function skipAnnotation(source: string, start: number): number {
+  let i = start
+  let depth = 0
+  while (i < source.length) {
+    const ch = source.charAt(i)
+    if (ch === '"' || ch === "'") {
+      i = skipString(source, i)
+      continue
+    }
+    if (ch === '#') return -1
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth++
+      i++
+      continue
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth === 0) return -1
+      depth--
+      i++
+      continue
+    }
+    if (ch === '\n' || ch === '\r') {
+      if (depth === 0) return -1
+      i++
+      continue
+    }
+    if (depth === 0 && ch === '=') {
+      if (source.charAt(i + 1) === '=') return -1
+      return i
+    }
+    i++
+  }
+  return -1
 }
 
 function findAssignmentSites(source: string): AssignmentSite[] {
@@ -446,10 +490,17 @@ function findAssignmentSites(source: string): AssignmentSite[] {
       if (ident === 'metadata' || ident === 'requirements') {
         let j = i
         while (j < source.length && (source.charAt(j) === ' ' || source.charAt(j) === '\t')) j++
-        if (source.charAt(j) === '=' && source.charAt(j + 1) !== '=') {
-          let k = j + 1
-          while (k < source.length && (source.charAt(k) === ' ' || source.charAt(k) === '\t')) k++
-          sites.push({ name: ident, valueStart: k })
+        if (source.charAt(j) === ':' && source.charAt(j + 1) !== '=') {
+          j = skipAnnotation(source, j + 1)
+        }
+        if (j >= 0) {
+          while (j < source.length && (source.charAt(j) === ' ' || source.charAt(j) === '\t')) j++
+          if (source.charAt(j) === '=' && source.charAt(j + 1) !== '=') {
+            let k = j + 1
+            while (k < source.length && (source.charAt(k) === ' ' || source.charAt(k) === '\t')) k++
+            sites.push({ name: ident, valueStart: k })
+            i = j + 1
+          }
         }
       }
       statementStart = false
@@ -479,19 +530,29 @@ function parseLiteralAt(
 }
 
 export function extractPythonStaticInfo(source: string): PythonStaticInfo {
-  const info: PythonStaticInfo = { metadata: null, requirements: null }
+  const info: PythonStaticInfo = {
+    metadata: null,
+    requirements: null,
+    metadataStatus: 'missing',
+    requirementsStatus: 'missing',
+  }
   for (const site of findAssignmentSites(source)) {
     const parsed = parseLiteralAt(source, site.valueStart)
-    if (
-      !parsed.ok ||
-      typeof parsed.value !== 'object' ||
-      parsed.value === null ||
-      Array.isArray(parsed.value)
-    ) {
-      info[site.name] = null
-      continue
+    const value =
+      parsed.ok &&
+      typeof parsed.value === 'object' &&
+      parsed.value !== null &&
+      !Array.isArray(parsed.value)
+        ? (parsed.value as Record<string, unknown>)
+        : null
+    const status: StaticSectionStatus = value === null ? 'unparsed' : 'parsed'
+    if (site.name === 'metadata') {
+      info.metadata = value
+      info.metadataStatus = status
+    } else {
+      info.requirements = value
+      info.requirementsStatus = status
     }
-    info[site.name] = parsed.value as Record<string, unknown>
   }
   return info
 }

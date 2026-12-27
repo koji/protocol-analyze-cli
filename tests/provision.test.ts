@@ -194,23 +194,26 @@ describe('ensureAnalyzer', () => {
     const expectedPython = pythonBinary(path.join(finalDir, '.venv'))
     expect(result).toBe(expectedPython)
     expect(await exists(expectedPython)).toBe(true)
-    const tmpVenvDir = calls[1]?.args[3]
+    const venvCall = calls.find((call) => call.command === 'uv' && call.args[0] === 'venv')
+    const tmpVenvDir = venvCall?.args[3]
     expect(tmpVenvDir).toBeDefined()
     expect(path.basename(tmpVenvDir!)).toBe('.venv')
-    expect(calls.map((call) => [call.command, call.args[0], call.args[1]])).toEqual([
-      ['uv', '--version', undefined],
-      ['uv', 'venv', '--python'],
-      ['uv', 'pip', 'install'],
-      [pythonBinary(tmpVenvDir!), '-c', 'import opentrons; print(opentrons.__version__)'],
-    ])
-    expect(calls[1]?.args).toEqual(['venv', '--python', '3.12', tmpVenvDir])
-    expect(calls[2]?.args).toEqual([
+    expect(venvCall?.args).toEqual(['venv', '--python', '3.12', tmpVenvDir])
+    const pipCall = calls.find((call) => call.command === 'uv' && call.args[0] === 'pip')
+    expect(pipCall?.args).toEqual([
       'pip',
       'install',
       '--python',
       pythonBinary(tmpVenvDir!),
       'opentrons==9.0.0',
     ])
+    expect(
+      calls.find((call) => call.command === pythonBinary(tmpVenvDir!) && call.args[0] === '-c'),
+    ).toEqual({
+      command: pythonBinary(tmpVenvDir!),
+      args: ['-c', 'import opentrons; print(opentrons.__version__)'],
+    })
+    expect(calls.some((call) => call.command === 'uv' && call.args[0] === '--version')).toBe(true)
 
     const marker = JSON.parse(
       await fs.readFile(path.join(finalDir, '.ready.json'), 'utf8'),
@@ -333,10 +336,14 @@ describe('ensureAnalyzer', () => {
     expect(await exists(lockPath)).toBe(false)
   })
 
-  it('removes stale temporary build directories for the same profile', async () => {
+  it('removes stale temporary build directories only for the same profile version', async () => {
     const cache = await makeTempDir()
     const analyzersDir = path.join(cache, 'analyzers')
-    await fs.mkdir(path.join(analyzersDir, '.tmp-ot2-stale'), { recursive: true })
+    const dirName = profileDirName(ot2)
+    const staleSameVersion = `.tmp-${dirName}-stale`
+    const otherVersion = '.tmp-ot2-opentrons-8.0.0-py3.12-old'
+    await fs.mkdir(path.join(analyzersDir, staleSameVersion), { recursive: true })
+    await fs.mkdir(path.join(analyzersDir, otherVersion), { recursive: true })
     await fs.mkdir(path.join(analyzersDir, '.tmp-flex-keep'), { recursive: true })
     const { runner } = createFakeRunner()
 
@@ -346,10 +353,82 @@ describe('ensureAnalyzer', () => {
       logger: createLogger({ write: () => {} }),
     })
 
-    expect(await fs.readdir(analyzersDir)).toEqual(
-      expect.arrayContaining([profileDirName(ot2), '.tmp-flex-keep']),
-    )
-    expect(await fs.readdir(analyzersDir)).not.toContain('.tmp-ot2-stale')
+    const entries = await fs.readdir(analyzersDir)
+    expect(entries).toEqual(expect.arrayContaining([dirName, otherVersion, '.tmp-flex-keep']))
+    expect(entries).not.toContain(staleSameVersion)
+  })
+
+  it('reclaims an empty lock file once it is stale', async () => {
+    const cache = await makeTempDir()
+    const lockDir = path.join(cache, 'locks')
+    const lockPath = path.join(lockDir, `${profileDirName(ot2)}.lock`)
+    await fs.mkdir(lockDir, { recursive: true })
+    await fs.writeFile(lockPath, '')
+    const old = new Date(Date.now() - 60_000)
+    await fs.utimes(lockPath, old, old)
+    const { runner } = createFakeRunner()
+
+    const result = await ensureAnalyzer(ot2, {
+      cacheRoot: cache,
+      runCommand: runner,
+      logger: createLogger({ write: () => {} }),
+    })
+
+    expect(result).toBe(pythonBinary(path.join(cache, 'analyzers', profileDirName(ot2), '.venv')))
+    expect(await exists(lockPath)).toBe(false)
+  })
+
+  it('waits while a freshly created lock has no pid yet and reports the wait once', async () => {
+    const cache = await makeTempDir()
+    const lockDir = path.join(cache, 'locks')
+    const lockPath = path.join(lockDir, `${profileDirName(ot2)}.lock`)
+    await fs.mkdir(lockDir, { recursive: true })
+    await fs.writeFile(lockPath, '')
+    const { runner, calls } = createFakeRunner()
+    const { logger, output } = captureLogger()
+
+    await expect(
+      ensureAnalyzer(ot2, {
+        cacheRoot: cache,
+        runCommand: runner,
+        lockTimeoutMs: 40,
+        lockRetryMs: 5,
+        logger,
+      }),
+    ).rejects.toThrow(/ロックを取得できません/)
+
+    expect(calls).toEqual([])
+    expect(output.join('')).toContain('構築完了を待っています')
+  })
+
+  it('serializes builds when concurrent processes race to reclaim a stale lock', async () => {
+    const cache = await makeTempDir()
+    const lockDir = path.join(cache, 'locks')
+    await fs.mkdir(lockDir, { recursive: true })
+    await fs.writeFile(path.join(lockDir, `${profileDirName(ot2)}.lock`), '2147483647\n')
+    const { runner, calls } = createFakeRunner({
+      async onCommand(command, args) {
+        if (command === 'uv' && args[0] === 'pip') {
+          await new Promise((resolve) => setTimeout(resolve, 30))
+        }
+      },
+    })
+    const logger = createLogger({ write: () => {} })
+    const options = {
+      cacheRoot: cache,
+      runCommand: runner,
+      lockTimeoutMs: 2000,
+      lockRetryMs: 5,
+      logger,
+    }
+
+    const [first, second] = await Promise.all([
+      ensureAnalyzer(ot2, options),
+      ensureAnalyzer(ot2, options),
+    ])
+
+    expect(first).toBe(second)
+    expect(calls.filter((call) => call.command === 'uv' && call.args[0] === 'venv')).toHaveLength(1)
   })
 
   it('serializes concurrent builds so only one environment is created', async () => {
@@ -459,24 +538,38 @@ describe('getProfileStatus', () => {
 })
 
 describe('cleanCache', () => {
-  it('removes only the selected profile, including older versions', async () => {
+  it('removes only the selected profile, including older versions and temp dirs', async () => {
     const cache = await makeTempDir()
     const ot2Dir = path.join(cache, 'analyzers', profileDirName(ot2))
     const oldOt2Dir = path.join(cache, 'analyzers', 'ot2-opentrons-8.0.0-py3.12-old')
+    const tmpOt2Dir = path.join(cache, 'analyzers', '.tmp-ot2-opentrons-8.0.0-py3.12-old')
     const flexDir = path.join(cache, 'analyzers', profileDirName(ANALYZERS.flex))
+    const tmpFlexDir = path.join(cache, 'analyzers', '.tmp-flex-keep')
     const lockDir = path.join(cache, 'locks')
     await fs.mkdir(ot2Dir, { recursive: true })
     await fs.mkdir(oldOt2Dir, { recursive: true })
+    await fs.mkdir(tmpOt2Dir, { recursive: true })
     await fs.mkdir(flexDir, { recursive: true })
+    await fs.mkdir(tmpFlexDir, { recursive: true })
     await fs.mkdir(lockDir, { recursive: true })
     await fs.writeFile(path.join(lockDir, `${profileDirName(ot2)}.lock`), 'x')
+    const staleLockTemp = path.join(lockDir, `${profileDirName(ot2)}.lock.stale-1`)
+    await fs.writeFile(staleLockTemp, 'x')
     await fs.writeFile(path.join(lockDir, `${profileDirName(ANALYZERS.flex)}.lock`), 'x')
 
     const removed = await cleanCache('ot2', { cacheRoot: cache })
-    expect(removed).toEqual([oldOt2Dir, ot2Dir, path.join(lockDir, `${profileDirName(ot2)}.lock`)])
+    expect(removed).toEqual([
+      tmpOt2Dir,
+      oldOt2Dir,
+      ot2Dir,
+      path.join(lockDir, `${profileDirName(ot2)}.lock`),
+      staleLockTemp,
+    ])
     expect(await exists(ot2Dir)).toBe(false)
     expect(await exists(oldOt2Dir)).toBe(false)
+    expect(await exists(tmpOt2Dir)).toBe(false)
     expect(await exists(flexDir)).toBe(true)
+    expect(await exists(tmpFlexDir)).toBe(true)
     expect(await exists(path.join(lockDir, `${profileDirName(ANALYZERS.flex)}.lock`))).toBe(true)
   })
 

@@ -18,14 +18,19 @@ export function robotTypeFromPython(requirements: Record<string, unknown>): Robo
   throw new Error(`robotType must be 'OT-2' or 'Flex', got ${JSON.stringify(value)}`)
 }
 
+export function robotTypeForProfile(profile: RobotProfile): RobotType {
+  return profile === 'flex' ? 'OT-3 Standard' : 'OT-2 Standard'
+}
+
 export function validateApiVersion(robotType: RobotType, apiVersion: string | null): void {
   if (apiVersion == null) {
     throw new Error('apiLevel がプロトコルに定義されていません')
   }
-  const [major, minor] = apiVersion.split('.').map(Number)
-  if (major !== 2 || minor === undefined || Number.isNaN(minor)) {
+  const match = /^(\d+)\.(\d+)$/.exec(apiVersion)
+  if (match === null || Number(match[1]) !== 2) {
     throw new Error(`不正な apiLevel: ${apiVersion}`)
   }
+  const minor = Number(match[2])
   if (robotType === 'OT-3 Standard' && minor < 15) {
     throw new Error(`Flex は API 2.15 以上が必要です (指定: ${apiVersion})`)
   }
@@ -68,6 +73,11 @@ export function detectFromJson(json: unknown): DetectionResult {
 }
 
 export function detectFromPython(info: PythonStaticInfo): DetectionResult {
+  if (info.requirementsStatus === 'unparsed') {
+    throw new Error(
+      'requirements を静的に解析できませんでした。トップレベルのリテラル辞書として定義してください',
+    )
+  }
   const requirements = info.requirements ?? {}
   const robotType = robotTypeFromPython(requirements)
   const rawApiLevel = requirements['apiLevel']
@@ -104,6 +114,13 @@ async function expandInputs(inputs: string[]): Promise<string[]> {
           await visit(child)
         } else if (entry.isFile()) {
           files.push(child)
+        } else if (entry.isSymbolicLink()) {
+          try {
+            const targetStat = await fs.stat(child)
+            if (targetStat.isFile()) files.push(child)
+          } catch {
+            // Broken symlinks are not protocol candidates.
+          }
         }
       }
       return
@@ -152,7 +169,7 @@ export async function detectRobotType(options: CliOptions): Promise<DetectionRes
     const profile = options.robotTypeOverride
     return {
       profile,
-      robotType: profile === 'flex' ? 'OT-3 Standard' : 'OT-2 Standard',
+      robotType: robotTypeForProfile(profile),
       apiVersion: null,
       schemaVersion: null,
       source: 'override',

@@ -45,7 +45,7 @@ protocol-analyze-cli/
 
 ```json
 {
-  "name": "@your-scope/protocol-analyze",
+  "name": "protocol-analyze-cli",
   "type": "module",
   "bin": {
     "protocol-analyze": "./dist/cli.js"
@@ -168,6 +168,7 @@ Python プロトコルの `metadata` と `requirements` はトップレベルの
 
 - dict、list、tuple、string（シングル / ダブルクォート）、int、float、bool、None
 - コメント、末尾カンマ、ネストした辞書
+- `metadata: dict = {...}` のようなアノテーション付きのトップレベル代入
 - f-string や関数呼び出しなどリテラルでない値は「解析不能」として扱う
 
 ```ts
@@ -175,12 +176,14 @@ Python プロトコルの `metadata` と `requirements` はトップレベルの
 export interface PythonStaticInfo {
   metadata: Record<string, unknown> | null
   requirements: Record<string, unknown> | null
+  metadataStatus: 'missing' | 'parsed' | 'unparsed'
+  requirementsStatus: 'missing' | 'parsed' | 'unparsed'
 }
 
 export function extractPythonStaticInfo(source: string): PythonStaticInfo {
   // トップレベルの `metadata = {...}` / `requirements = {...}` を探し、
   // 専用の再帰下降パーサーで評価する。
-  // 値がリテラルでない場合は null を返す。
+  // 値がリテラルでない場合は null と unparsed を返す。
   // 詳細実装は tests/pythonLiteral.test.ts で固定する。
   throw new Error('not implemented in this proposal')
 }

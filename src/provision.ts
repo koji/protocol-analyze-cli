@@ -106,16 +106,25 @@ export async function findUv(runner: CommandRunner = runCommand): Promise<string
 
 const DEFAULT_LOCK_TIMEOUT_MS = 10 * 60 * 1000
 const DEFAULT_LOCK_RETRY_MS = 250
+const DEFAULT_EMPTY_LOCK_STALE_MS = 30 * 1000
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function readLockPid(lockPath: string): Promise<number | null> {
+interface LockInfo {
+  pid: number | null
+  mtimeMs: number
+}
+
+async function readLockInfo(lockPath: string): Promise<LockInfo | null> {
   try {
-    const raw = await fs.readFile(lockPath, 'utf8')
+    const [raw, stat] = await Promise.all([fs.readFile(lockPath, 'utf8'), fs.stat(lockPath)])
     const pid = Number.parseInt(raw.trim(), 10)
-    return Number.isInteger(pid) && pid > 0 ? pid : null
+    return {
+      pid: Number.isInteger(pid) && pid > 0 ? pid : null,
+      mtimeMs: stat.mtimeMs,
+    }
   } catch {
     return null
   }
@@ -130,12 +139,45 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+async function reclaimStaleLock(lockPath: string, observed: LockInfo): Promise<boolean> {
+  const stalePath = `${lockPath}.stale-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  try {
+    await fs.rename(lockPath, stalePath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+    throw error
+  }
+  try {
+    const current = await readLockInfo(stalePath)
+    if (current === null) return true
+    const stillStale = current.pid === observed.pid && current.mtimeMs === observed.mtimeMs
+    if (stillStale) return true
+    try {
+      await fs.link(stalePath, lockPath)
+    } catch {
+      // Another process already holds a fresh lock; leave it in place.
+    }
+    return false
+  } finally {
+    await fs.rm(stalePath, { force: true })
+  }
+}
+
+export interface AcquireLockOptions {
+  timeoutMs: number
+  retryMs: number
+  emptyLockStaleMs?: number
+  onWait?: () => void
+}
+
 export async function acquireLock(
   lockPath: string,
-  options: { timeoutMs: number; retryMs: number },
+  options: AcquireLockOptions,
 ): Promise<() => Promise<void>> {
   await fs.mkdir(path.dirname(lockPath), { recursive: true })
   const deadline = Date.now() + options.timeoutMs
+  const emptyLockStaleMs = options.emptyLockStaleMs ?? DEFAULT_EMPTY_LOCK_STALE_MS
+  let notified = false
   while (true) {
     try {
       const handle = await fs.open(lockPath, 'wx')
@@ -149,18 +191,25 @@ export async function acquireLock(
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      const ownerPid = await readLockPid(lockPath)
-      if (ownerPid !== null && !isProcessAlive(ownerPid)) {
-        await fs.rm(lockPath, { force: true })
-        continue
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(
-          `環境構築のロックを取得できませんでした (${lockPath})。別のプロセスが構築中の可能性があります。`,
-        )
-      }
-      await sleep(options.retryMs)
     }
+
+    const owner = await readLockInfo(lockPath)
+    if (owner === null) continue
+    const staleByPid = owner.pid !== null && !isProcessAlive(owner.pid)
+    const staleByAge = owner.pid === null && Date.now() - owner.mtimeMs > emptyLockStaleMs
+    if ((staleByPid || staleByAge) && (await reclaimStaleLock(lockPath, owner))) {
+      continue
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `環境構築のロックを取得できませんでした (${lockPath})。別のプロセスが構築中の可能性があります。`,
+      )
+    }
+    if (!notified) {
+      notified = true
+      options.onWait?.()
+    }
+    await sleep(options.retryMs)
   }
 }
 
@@ -241,6 +290,11 @@ export async function ensureAnalyzer(
   const release = await acquireLock(lockPath, {
     timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
     retryMs: options.lockRetryMs ?? DEFAULT_LOCK_RETRY_MS,
+    onWait: () => {
+      log.info(
+        `[protocol-analyze] ${spec.profile} 用 analyzer の構築完了を待っています (${lockPath})`,
+      )
+    },
   })
   try {
     const finalPython = pythonBinary(path.join(finalDir, '.venv'))
@@ -256,7 +310,7 @@ export async function ensureAnalyzer(
         `(${spec.packageName}==${spec.version}, Python ${spec.python})`,
     )
     await fs.mkdir(analyzersDir, { recursive: true })
-    const tmpPrefix = `.tmp-${spec.profile}-`
+    const tmpPrefix = `.tmp-${dirName}-`
     for (const entry of await fs.readdir(analyzersDir)) {
       if (entry.startsWith(tmpPrefix)) {
         await fs.rm(path.join(analyzersDir, entry), { recursive: true, force: true })
@@ -389,14 +443,16 @@ export async function cleanCache(
   const locksDir = path.join(base, 'locks')
   try {
     for (const entry of await fs.readdir(analyzersDir)) {
-      if (entry.startsWith(`${target}-`)) candidates.push(path.join(analyzersDir, entry))
+      if (entry.startsWith(`${target}-`) || entry.startsWith(`.tmp-${target}-`)) {
+        candidates.push(path.join(analyzersDir, entry))
+      }
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
   try {
     for (const entry of await fs.readdir(locksDir)) {
-      if (entry.startsWith(`${target}-`) && entry.endsWith('.lock')) {
+      if (entry.startsWith(`${target}-`)) {
         candidates.push(path.join(locksDir, entry))
       }
     }

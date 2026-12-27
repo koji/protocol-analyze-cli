@@ -97,7 +97,19 @@ line2""",
     for (const source of sources) {
       const info = extractPythonStaticInfo(source)
       expect(info.metadata).toBeNull()
+      expect(info.metadataStatus).toBe('unparsed')
     }
+  })
+
+  it('parses annotated top-level assignments and integer base literals', () => {
+    const info = extractPythonStaticInfo(
+      'metadata: dict[str, object] = {"hex": 0x10, "oct": 0o10, "bin": 0b1010}\n' +
+        'requirements: dict = {"apiLevel": "2.15"}',
+    )
+    expect(info.metadata).toEqual({ hex: 16, oct: 8, bin: 10 })
+    expect(info.metadataStatus).toBe('parsed')
+    expect(info.requirements).toEqual({ apiLevel: '2.15' })
+    expect(info.requirementsStatus).toBe('parsed')
   })
 
   it('keeps the valid section when only one section is non-literal', () => {
@@ -133,14 +145,23 @@ def run(protocol):
   })
 
   it('returns nulls when assignments are missing or malformed', () => {
-    expect(extractPythonStaticInfo('')).toEqual({ metadata: null, requirements: null })
+    expect(extractPythonStaticInfo('')).toEqual({
+      metadata: null,
+      requirements: null,
+      metadataStatus: 'missing',
+      requirementsStatus: 'missing',
+    })
     expect(extractPythonStaticInfo('metadata = {"x": 1')).toEqual({
       metadata: null,
       requirements: null,
+      metadataStatus: 'unparsed',
+      requirementsStatus: 'missing',
     })
     expect(extractPythonStaticInfo('metadata = {"x": 1} trailing')).toEqual({
       metadata: null,
       requirements: null,
+      metadataStatus: 'unparsed',
+      requirementsStatus: 'missing',
     })
   })
 

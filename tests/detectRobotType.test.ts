@@ -11,7 +11,22 @@ import {
   validateApiVersion,
   validateSchemaVersion,
 } from '../src/detectRobotType.js'
+import type { PythonStaticInfo } from '../src/pythonLiteral.js'
 import type { CliOptions } from '../src/types.js'
+
+function pythonInfo(
+  requirements: Record<string, unknown> | null,
+  requirementsStatus: PythonStaticInfo['requirementsStatus'] = requirements === null
+    ? 'missing'
+    : 'parsed',
+): PythonStaticInfo {
+  return {
+    metadata: null,
+    metadataStatus: 'missing',
+    requirements,
+    requirementsStatus,
+  }
+}
 
 const tempDirs: string[] = []
 
@@ -70,6 +85,7 @@ describe('validateApiVersion', () => {
     expect(() => validateApiVersion('OT-2 Standard', null)).toThrow(/apiLevel/)
     expect(() => validateApiVersion('OT-2 Standard', '3.0')).toThrow(/不正な apiLevel/)
     expect(() => validateApiVersion('OT-2 Standard', '2.x')).toThrow(/不正な apiLevel/)
+    expect(() => validateApiVersion('OT-2 Standard', '2.15.1')).toThrow(/不正な apiLevel/)
   })
 })
 
@@ -109,26 +125,33 @@ describe('detectFromJson', () => {
 
 describe('detectFromPython', () => {
   it('detects OT-2 by default and Flex variants', () => {
-    expect(detectFromPython({ metadata: null, requirements: { apiLevel: '2.15' } })).toEqual({
+    expect(detectFromPython(pythonInfo({ apiLevel: '2.15' }))).toEqual({
       profile: 'ot2',
       robotType: 'OT-2 Standard',
       apiVersion: '2.15',
       schemaVersion: null,
       source: 'python',
     })
-    expect(
-      detectFromPython({ metadata: null, requirements: { robotType: 'Flex', apiLevel: '2.15' } }),
-    ).toMatchObject({ profile: 'flex', robotType: 'OT-3 Standard', apiVersion: '2.15' })
-    expect(
-      detectFromPython({ metadata: null, requirements: { robotType: 'OT-3', apiLevel: '2.16' } }),
-    ).toMatchObject({ profile: 'flex', robotType: 'OT-3 Standard' })
+    expect(detectFromPython(pythonInfo({ robotType: 'Flex', apiLevel: '2.15' }))).toMatchObject({
+      profile: 'flex',
+      robotType: 'OT-3 Standard',
+      apiVersion: '2.15',
+    })
+    expect(detectFromPython(pythonInfo({ robotType: 'OT-3', apiLevel: '2.16' }))).toMatchObject({
+      profile: 'flex',
+      robotType: 'OT-3 Standard',
+    })
   })
 
   it('rejects missing apiLevel and incompatible api versions', () => {
-    expect(() => detectFromPython({ metadata: null, requirements: {} })).toThrow(/apiLevel/)
-    expect(() =>
-      detectFromPython({ metadata: null, requirements: { robotType: 'Flex', apiLevel: '2.14' } }),
-    ).toThrow(/Flex は API 2\.15 以上/)
+    expect(() => detectFromPython(pythonInfo({}))).toThrow(/apiLevel/)
+    expect(() => detectFromPython(pythonInfo({ robotType: 'Flex', apiLevel: '2.14' }))).toThrow(
+      /Flex は API 2\.15 以上/,
+    )
+  })
+
+  it('reports unparsed requirements separately from missing apiLevel', () => {
+    expect(() => detectFromPython(pythonInfo(null, 'unparsed'))).toThrow(/静的に解析できません/)
   })
 })
 
@@ -163,6 +186,21 @@ describe('detectRobotType with files', () => {
     expect(result.robotType).toBe('OT-3 Standard')
     expect(result.apiVersion).toBe('2.20')
     expect(result.source).toBe('python')
+  })
+
+  it('follows symlinked protocol files inside a directory', async () => {
+    if (process.platform === 'win32') return
+    const dir = await makeTempDir()
+    const target = await writeTempFile(
+      'real-protocol.py',
+      'requirements = {"apiLevel": "2.15"}\ndef run(protocol):\n    pass\n',
+      dir,
+    )
+    const linkParent = path.join(dir, 'linked')
+    await fs.mkdir(linkParent)
+    await fs.symlink(target, path.join(linkParent, 'protocol.py'))
+    const result = await detectRobotType(options([linkParent]))
+    expect(result.profile).toBe('ot2')
   })
 
   it('requires --robot-type when no candidate or multiple candidates exist', async () => {

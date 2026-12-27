@@ -13,31 +13,118 @@ import {
   getProfileStatus,
   validatePythonExecutable,
 } from './provision.js'
+import type { CommandRunner, EnsureAnalyzerOptions, ProfileStatusOptions } from './provision.js'
 import { runAnalyzer, validateAnalyzerOptions } from './runAnalyzer.js'
 import type { CliOptions, RobotProfile } from './types.js'
 
-interface CliValues {
-  'json-output'?: string
-  'human-json-output'?: string
+interface AnalyzeValues {
+  'json-output': string | undefined
+  'human-json-output': string | undefined
   check: boolean
-  'rtp-values'?: string
-  'rtp-files'?: string
-  'log-output'?: string
-  'log-level'?: string
+  'rtp-values': string | undefined
+  'rtp-files': string | undefined
+  'log-output': string | undefined
+  'log-level': string | undefined
   leaks: boolean
   'leaks-debug': boolean
-  'robot-type'?: string
-  'flex-python'?: string
-  'ot2-python'?: string
-  profile?: string
+  'robot-type': string | undefined
+  'flex-python': string | undefined
+  'ot2-python': string | undefined
+  verbose: boolean
+}
+
+interface EnvValues {
+  profile: string | undefined
   yes: boolean
   verbose: boolean
 }
 
+export interface CliDeps {
+  cacheRoot?: string
+  runCommand?: CommandRunner
+}
+
+const COMMON_OPTIONS = {
+  verbose: { type: 'boolean', default: false },
+} as const
+
+const ANALYZE_OPTIONS = {
+  ...COMMON_OPTIONS,
+  'json-output': { type: 'string' },
+  'human-json-output': { type: 'string' },
+  check: { type: 'boolean', default: false },
+  'rtp-values': { type: 'string' },
+  'rtp-files': { type: 'string' },
+  'log-output': { type: 'string' },
+  'log-level': { type: 'string' },
+  leaks: { type: 'boolean', default: false },
+  'leaks-debug': { type: 'boolean', default: false },
+  'robot-type': { type: 'string' },
+  'flex-python': { type: 'string' },
+  'ot2-python': { type: 'string' },
+} as const
+
+const ENV_OPTIONS = {
+  ...COMMON_OPTIONS,
+  profile: { type: 'string' },
+  yes: { type: 'boolean', default: false },
+} as const
+
+const HELP_TEXT = `Usage: protocol-analyze <command> [options]
+
+Commands:
+  analyze <files...>   Analyze protocols (default)
+  env setup            Build both flex and ot2 analyzer environments
+  env status           Show cache status and python check results
+  env clean            Delete analyzer cache
+
+Analyze options:
+  --json-output <path | ->        Write analysis JSON (use - for stdout)
+  --human-json-output <path | ->  Write human-readable JSON (use - for stdout)
+  --check                         Validate the analysis result
+  --rtp-values <path>             Forwarded to the Python CLI
+  --rtp-files <path>              Forwarded to the Python CLI
+  --log-output <path>             Forwarded to the Python CLI
+  --log-level <level>             Forwarded to the Python CLI
+  --leaks, --leaks-debug          Forwarded to the Python CLI
+  --robot-type ot2|flex           Override robotType detection
+  --flex-python <path>            Use the specified Python for flex
+  --ot2-python <path>             Use the specified Python for ot2
+  --verbose                       Write wrapper diagnostics to stderr
+
+Env clean options:
+  --profile flex|ot2              Delete only the selected profile
+  --yes                           Skip the confirmation prompt
+
+Other:
+  --help, -h                      Show this help
+  --version                       Show the version
+`
+
+function provisionOptions(deps: CliDeps, log: Logger): EnsureAnalyzerOptions {
+  return {
+    logger: log,
+    ...(deps.cacheRoot !== undefined ? { cacheRoot: deps.cacheRoot } : {}),
+    ...(deps.runCommand !== undefined ? { runCommand: deps.runCommand } : {}),
+  }
+}
+
+function profileStatusOptions(deps: CliDeps): ProfileStatusOptions {
+  return {
+    ...(deps.cacheRoot !== undefined ? { cacheRoot: deps.cacheRoot } : {}),
+    ...(deps.runCommand !== undefined ? { runCommand: deps.runCommand } : {}),
+  }
+}
+
+function cleanCacheOptions(deps: CliDeps): { cacheRoot?: string } {
+  return deps.cacheRoot !== undefined ? { cacheRoot: deps.cacheRoot } : {}
+}
+
 async function handleAnalyze(
   positionals: string[],
-  values: CliValues,
+  values: AnalyzeValues,
   log: Logger,
+  deps: CliDeps,
 ): Promise<number> {
   if (positionals.length === 0) {
     throw new Error('解析するプロトコルファイルを指定してください')
@@ -72,40 +159,47 @@ async function handleAnalyze(
       (detection.message != null ? ` (${detection.message})` : ''),
   )
 
-  let python: string
-  if (detection.profile === 'flex') {
-    if (options.flexPython !== undefined) {
-      await validatePythonExecutable(options.flexPython)
-      python = options.flexPython
-    } else {
-      python = await ensureAnalyzer(ANALYZERS.flex, { logger: log })
-    }
-  } else if (options.ot2Python !== undefined) {
-    await validatePythonExecutable(options.ot2Python)
-    python = options.ot2Python
-  } else {
-    python = await ensureAnalyzer(ANALYZERS.ot2, { logger: log })
+  const overrideEntries = [
+    { flag: '--flex-python', profile: 'flex', python: options.flexPython },
+    { flag: '--ot2-python', profile: 'ot2', python: options.ot2Python },
+  ] as const
+  for (const entry of overrideEntries) {
+    if (entry.python !== undefined) await validatePythonExecutable(entry.python)
+  }
+  const unusedOverride = overrideEntries.find(
+    (entry) => entry.python !== undefined && entry.profile !== detection.profile,
+  )
+  if (unusedOverride !== undefined) {
+    log.info(
+      `警告: 検出されたプロファイルは ${detection.profile} のため ${unusedOverride.flag} は使用されません`,
+    )
   }
 
+  const selectedOverride = overrideEntries.find(
+    (entry) => entry.profile === detection.profile,
+  )?.python
+  const spec = detection.profile === 'flex' ? ANALYZERS.flex : ANALYZERS.ot2
+  const python = selectedOverride ?? (await ensureAnalyzer(spec, provisionOptions(deps, log)))
   return await runAnalyzer(python, options, log)
 }
 
 async function handleEnvCommand(
   positionals: string[],
-  values: CliValues,
+  values: EnvValues,
   log: Logger,
+  deps: CliDeps,
 ): Promise<number> {
   const subcommand = positionals[0]
   if (subcommand === 'setup') {
     for (const spec of [ANALYZERS.flex, ANALYZERS.ot2]) {
-      const python = await ensureAnalyzer(spec, { logger: log })
+      const python = await ensureAnalyzer(spec, provisionOptions(deps, log))
       log.info(`[protocol-analyze] ${spec.profile}: ready (${python})`)
     }
     return 0
   }
   if (subcommand === 'status') {
     for (const spec of [ANALYZERS.flex, ANALYZERS.ot2]) {
-      const status = await getProfileStatus(spec)
+      const status = await getProfileStatus(spec, profileStatusOptions(deps))
       if (status.ready) {
         const result =
           status.error == null
@@ -147,7 +241,7 @@ async function handleEnvCommand(
         rl.close()
       }
     }
-    const removed = await cleanCache(target)
+    const removed = await cleanCache(target, cleanCacheOptions(deps))
     if (removed.length === 0) {
       process.stdout.write('削除するキャッシュはありません\n')
     } else {
@@ -158,42 +252,55 @@ async function handleEnvCommand(
   throw new Error('env サブコマンドを指定してください (setup | status | clean)')
 }
 
-export async function runCli(argv: string[], logger?: Logger): Promise<number> {
+function readPackageVersion(): string {
+  try {
+    const raw = fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed === 'object' && parsed !== null) {
+      const version = (parsed as Record<string, unknown>)['version']
+      if (typeof version === 'string') return version
+    }
+  } catch {
+    // Fall through to the placeholder below.
+  }
+  return 'unknown'
+}
+
+export async function runCli(argv: string[], logger?: Logger, deps: CliDeps = {}): Promise<number> {
   const rawArgs = [...argv]
-  let command = 'analyze'
+  if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
+    process.stdout.write(HELP_TEXT)
+    return 0
+  }
+  if (rawArgs.includes('--version')) {
+    process.stdout.write(`${readPackageVersion()}\n`)
+    return 0
+  }
+
+  let command: 'analyze' | 'env' = 'analyze'
   const first = rawArgs[0]
   if (first === 'env' || first === 'analyze') {
     command = first
     rawArgs.shift()
   }
 
+  if (command === 'env') {
+    const { values, positionals } = parseArgs({
+      args: rawArgs,
+      allowPositionals: true,
+      options: ENV_OPTIONS,
+    })
+    const log = logger ?? createLogger({ verbose: values.verbose })
+    return await handleEnvCommand(positionals, values as EnvValues, log, deps)
+  }
+
   const { values, positionals } = parseArgs({
     args: rawArgs,
     allowPositionals: true,
-    options: {
-      'json-output': { type: 'string' },
-      'human-json-output': { type: 'string' },
-      check: { type: 'boolean', default: false },
-      'rtp-values': { type: 'string' },
-      'rtp-files': { type: 'string' },
-      'log-output': { type: 'string' },
-      'log-level': { type: 'string' },
-      leaks: { type: 'boolean', default: false },
-      'leaks-debug': { type: 'boolean', default: false },
-      'robot-type': { type: 'string' },
-      'flex-python': { type: 'string' },
-      'ot2-python': { type: 'string' },
-      profile: { type: 'string' },
-      yes: { type: 'boolean', default: false },
-      verbose: { type: 'boolean', default: false },
-    },
+    options: ANALYZE_OPTIONS,
   })
-
   const log = logger ?? createLogger({ verbose: values.verbose })
-  if (command === 'env') {
-    return await handleEnvCommand(positionals, values, log)
-  }
-  return await handleAnalyze(positionals, values, log)
+  return await handleAnalyze(positionals, values as AnalyzeValues, log, deps)
 }
 
 function isDirectRun(): boolean {
