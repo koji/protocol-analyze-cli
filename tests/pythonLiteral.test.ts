@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest'
+import { extractPythonStaticInfo } from '../src/pythonLiteral.js'
+
+describe('extractPythonStaticInfo', () => {
+  it('parses metadata and requirements literal dictionaries', () => {
+    const source = String.raw`
+from opentrons import protocol_api
+
+metadata = {
+    "protocolName": 'Test \'quoted\'',
+    "author": "A\nB",
+    # comment inside a dict
+    "nested": {
+        "list": [1, 2.5, -3, True, False, None,],
+        "tuple": (1, 2),
+        "single": (42,),
+    },
+    "empty": {},
+}
+requirements = {
+    "robotType": "Flex",
+    "apiLevel": "2.15",
+}
+`
+    const info = extractPythonStaticInfo(source)
+    expect(info.metadata).toEqual({
+      protocolName: "Test 'quoted'",
+      author: 'A\nB',
+      nested: {
+        list: [1, 2.5, -3, true, false, null],
+        tuple: [1, 2],
+        single: [42],
+      },
+      empty: {},
+    })
+    expect(info.requirements).toEqual({ robotType: 'Flex', apiLevel: '2.15' })
+  })
+
+  it('accepts trailing commas, comments, and numbers in all supported forms', () => {
+    const source = String.raw`
+metadata = {
+    "a": 0,
+    "b": 123,
+    "c": 4.5,
+    "d": .5,
+    "e": 5.,
+    "f": 1e3,
+    "g": -2.5,
+    "h": 1_000,
+    "depth": (((1))),
+    # trailing comment
+}
+`
+    const info = extractPythonStaticInfo(source)
+    expect(info.metadata).toEqual({
+      a: 0,
+      b: 123,
+      c: 4.5,
+      d: 0.5,
+      e: 5,
+      f: 1000,
+      g: -2.5,
+      h: 1000,
+      depth: 1,
+    })
+  })
+
+  it('supports triple-quoted and raw strings, escapes and unicode escapes', () => {
+    const source = String.raw`
+metadata = {
+    "triple": """line1
+line2""",
+    "raw": r"a\nb",
+    "escapes": "\x41\u0042",
+}
+`
+    const info = extractPythonStaticInfo(source)
+    expect(info.metadata).toEqual({
+      triple: 'line1\nline2',
+      raw: 'a\\nb',
+      escapes: 'AB',
+    })
+  })
+
+  it('returns null for a section whose value is not a literal', () => {
+    const sources = [
+      'metadata = {"x": f"{1}"}',
+      'metadata = {"x": make_name()}',
+      'metadata = {"x": SOME_CONST}',
+      'metadata = {"x": 1 + 2}',
+      'metadata = {"x": [1, foo]}',
+      'metadata = {"x": "a" + "b"}',
+      'metadata = {1, 2}',
+      'metadata = {"x": b"bytes"}',
+      'metadata = {"x": "a" "b"}',
+    ]
+    for (const source of sources) {
+      const info = extractPythonStaticInfo(source)
+      expect(info.metadata, source).toBeNull()
+    }
+  })
+
+  it('keeps the valid section when only one section is non-literal', () => {
+    const info = extractPythonStaticInfo(
+      'metadata = {"name": some_call()}\nrequirements = {"apiLevel": "2.15"}'
+    )
+    expect(info.metadata).toBeNull()
+    expect(info.requirements).toEqual({ apiLevel: '2.15' })
+  })
+
+  it('ignores assignments inside comments, strings and indented blocks', () => {
+    const source = String.raw`
+# metadata = {"fromComment": True}
+text = "metadata = {'fromString': True}"
+other = '''
+metadata = {"fromTriple": True}
+'''
+def run(protocol):
+    metadata = {"fromFunction": True}
+    requirements = {"robotType": "Flex"}
+`
+    const info = extractPythonStaticInfo(source)
+    expect(info.metadata).toBeNull()
+    expect(info.requirements).toBeNull()
+  })
+
+  it('uses the last top-level assignment and handles a non-literal last one', () => {
+    const first = extractPythonStaticInfo('metadata = {"a": 1}\nmetadata = {"b": 2}')
+    expect(first.metadata).toEqual({ b: 2 })
+
+    const second = extractPythonStaticInfo('metadata = {"a": 1}\nmetadata = {"b": dynamic()}')
+    expect(second.metadata).toBeNull()
+  })
+
+  it('returns nulls when assignments are missing or malformed', () => {
+    expect(extractPythonStaticInfo('')).toEqual({ metadata: null, requirements: null })
+    expect(extractPythonStaticInfo('metadata = {"x": 1')).toEqual({
+      metadata: null,
+      requirements: null,
+    })
+    expect(extractPythonStaticInfo('metadata = {"x": 1} trailing')).toEqual({
+      metadata: null,
+      requirements: null,
+    })
+  })
+
+  it('does not treat a comparison as an assignment and keeps __proto__ as a literal key', () => {
+    expect(extractPythonStaticInfo('print(metadata == {"x": 1})').metadata).toBeNull()
+    const info = extractPythonStaticInfo('metadata = {"__proto__": {"polluted": True}}')
+    expect(info.metadata).not.toBeNull()
+    expect(Object.prototype.hasOwnProperty.call(info.metadata, '__proto__')).toBe(true)
+    expect(info.metadata?.['__proto__']).toEqual({ polluted: true })
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined()
+  })
+
+  it('parses an assignment followed by an inline comment and another statement on the same line', () => {
+    const info = extractPythonStaticInfo(
+      'metadata = {"x": 1} # comment\nrequirements = {"apiLevel": "2.15"}; requirements = {"apiLevel": "2.16"}'
+    )
+    expect(info.metadata).toEqual({ x: 1 })
+    expect(info.requirements).toEqual({ apiLevel: '2.16' })
+  })
+})
