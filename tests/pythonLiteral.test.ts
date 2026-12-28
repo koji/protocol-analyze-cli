@@ -189,4 +189,56 @@ def run(protocol):
     expect(info.metadata).toEqual({ x: 1 })
     expect(info.requirements).toEqual({ apiLevel: '2.16' })
   })
+
+  it('applies top-level subscript writes and |= merges to literal sections', () => {
+    const info = extractPythonStaticInfo(`
+requirements = {"apiLevel": "2.15"}
+requirements["robotType"] = "Flex"
+requirements |= {"robotType": "OT-3"}
+metadata = {"protocolName": "p"}
+metadata["apiLevel"] = "2.20"
+`)
+    expect(info.requirements).toEqual({ apiLevel: '2.15', robotType: 'OT-3' })
+    expect(info.requirementsStatus).toBe('parsed')
+    expect(info.metadata).toEqual({ protocolName: 'p', apiLevel: '2.20' })
+    expect(info.metadataStatus).toBe('parsed')
+  })
+
+  it('marks a section unparsed for unsupported later mutations', () => {
+    const sources = [
+      'requirements = {"apiLevel": "2.15"}\nrequirements["robotType"] = make_type()',
+      'requirements = {"apiLevel": "2.15"}\nrequirements["robotType"] += "x"',
+      'requirements = {"apiLevel": "2.15"}\nrequirements.update({"robotType": "Flex"})',
+      'requirements = {"apiLevel": "2.15"}\ndel requirements["apiLevel"]',
+      'requirements = {"apiLevel": "2.15"}\nrequirements["robotType"] = "Flex" if cond else "OT-2"',
+      'requirements = {"apiLevel": "2.15"}\nrequirements["robotType"] |= {"x": "y"}',
+    ]
+    for (const source of sources) {
+      const info = extractPythonStaticInfo(source)
+      expect(info.requirements).toBeNull()
+      expect(info.requirementsStatus).toBe('unparsed')
+    }
+  })
+
+  it('respects execution order between assignments and mutations', () => {
+    const overwritten = extractPythonStaticInfo(`
+requirements = {"apiLevel": "2.15"}
+requirements["robotType"] = "Flex"
+requirements = {"apiLevel": "2.15"}
+`)
+    expect(overwritten.requirements).toEqual({ apiLevel: '2.15' })
+    expect(overwritten.requirementsStatus).toBe('parsed')
+
+    const applied = extractPythonStaticInfo(`
+requirements = {"apiLevel": "2.15"}
+requirements = {"robotType": "OT-2", "apiLevel": "2.15"}
+requirements["robotType"] = "Flex"
+`)
+    expect(applied.requirements).toEqual({ robotType: 'Flex', apiLevel: '2.15' })
+    expect(applied.requirementsStatus).toBe('parsed')
+
+    const beforeAssignment = extractPythonStaticInfo('requirements["robotType"] = "Flex"')
+    expect(beforeAssignment.requirements).toBeNull()
+    expect(beforeAssignment.requirementsStatus).toBe('unparsed')
+  })
 })

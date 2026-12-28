@@ -7,14 +7,21 @@ export interface PythonStaticInfo {
   requirementsStatus: StaticSectionStatus
 }
 
-type AssignmentName = keyof PythonStaticInfo
+type SectionName = 'metadata' | 'requirements'
 
 class ParseError extends Error {}
 
-interface AssignmentSite {
-  name: AssignmentName
-  valueStart: number
-}
+type StaticEvent =
+  | { kind: 'assign'; name: SectionName; valueStart: number }
+  | {
+      kind: 'subscript-assign'
+      name: SectionName
+      keyStart: number
+      keyEnd: number
+      valueStart: number
+    }
+  | { kind: 'augment'; name: SectionName; operator: string; valueStart: number }
+  | { kind: 'mutation'; name: SectionName }
 
 function isIdentifierStart(ch: string): boolean {
   return /[A-Za-z_]/.test(ch)
@@ -361,6 +368,15 @@ class LiteralParser {
     if (ch === '\n' || ch === '\r' || ch === ';') return
     throw new ParseError(`unexpected trailing token: ${ch}`)
   }
+
+  parseSubscriptKey(closingIndex: number): unknown {
+    const value = this.parseValue()
+    this.skipTrivia()
+    if (this.pos !== closingIndex || this.peek() !== ']') {
+      throw new ParseError('unsupported subscript key')
+    }
+    return value
+  }
 }
 
 function skipString(source: string, start: number): number {
@@ -439,8 +455,78 @@ const COMPOUND_KEYWORDS = new Set([
   'async',
 ])
 
-function findAssignmentSites(source: string): AssignmentSite[] {
-  const sites: AssignmentSite[] = []
+const MUTATING_METHODS = new Set([
+  'update',
+  'setdefault',
+  'pop',
+  'popitem',
+  'clear',
+  '__setitem__',
+  '__delitem__',
+])
+
+function isSectionName(name: string): name is SectionName {
+  return name === 'metadata' || name === 'requirements'
+}
+
+function skipHorizontalWhitespace(source: string, start: number): number {
+  let i = start
+  while (i < source.length && (source.charAt(i) === ' ' || source.charAt(i) === '\t')) i++
+  return i
+}
+
+function augmentedAssignOperator(source: string, start: number): string | null {
+  const three = source.slice(start, start + 3)
+  if (three === '//=' || three === '**=' || three === '<<=' || three === '>>=') return three
+  const two = source.slice(start, start + 2)
+  if (
+    two === '+=' ||
+    two === '-=' ||
+    two === '*=' ||
+    two === '/=' ||
+    two === '%=' ||
+    two === '&=' ||
+    two === '|=' ||
+    two === '^=' ||
+    two === '@='
+  ) {
+    return two
+  }
+  return null
+}
+
+function scanBracketEnd(source: string, openIndex: number): number {
+  let depth = 0
+  let i = openIndex
+  while (i < source.length) {
+    const ch = source.charAt(i)
+    if (ch === '#') {
+      i++
+      while (i < source.length && source.charAt(i) !== '\n') i++
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      i = skipString(source, i)
+      continue
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth++
+      i++
+      continue
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      depth--
+      i++
+      if (depth === 0) return i
+      continue
+    }
+    i++
+  }
+  return -1
+}
+
+function findStaticEvents(source: string): StaticEvent[] {
+  const events: StaticEvent[] = []
   let i = 0
   let depth = 0
   let statementStart = true
@@ -515,19 +601,81 @@ function findAssignmentSites(source: string): AssignmentSite[] {
       while (i < source.length && isIdentifierPart(source.charAt(i))) i++
       const ident = source.slice(start, i)
       if (atLineStart && COMPOUND_KEYWORDS.has(ident)) lineCompoundHeader = true
-      if (ident === 'metadata' || ident === 'requirements') {
-        let j = i
-        while (j < source.length && (source.charAt(j) === ' ' || source.charAt(j) === '\t')) j++
-        if (source.charAt(j) === ':' && source.charAt(j + 1) !== '=') {
-          j = skipAnnotation(source, j + 1)
+      if (ident === 'del') {
+        const nameStart = skipHorizontalWhitespace(source, i)
+        let nameEnd = nameStart
+        while (nameEnd < source.length && isIdentifierPart(source.charAt(nameEnd))) nameEnd++
+        const name = source.slice(nameStart, nameEnd)
+        if (isSectionName(name)) {
+          events.push({ kind: 'mutation', name })
+          i = nameEnd
         }
-        if (j >= 0) {
-          while (j < source.length && (source.charAt(j) === ' ' || source.charAt(j) === '\t')) j++
-          if (source.charAt(j) === '=' && source.charAt(j + 1) !== '=') {
-            let k = j + 1
-            while (k < source.length && (source.charAt(k) === ' ' || source.charAt(k) === '\t')) k++
-            sites.push({ name: ident, valueStart: k })
-            i = j + 1
+      } else if (isSectionName(ident)) {
+        const j = skipHorizontalWhitespace(source, i)
+        const chAtJ = source.charAt(j)
+        if (chAtJ === '[') {
+          const afterBracket = scanBracketEnd(source, j)
+          if (afterBracket === -1) {
+            events.push({ kind: 'mutation', name: ident })
+          } else {
+            const after = skipHorizontalWhitespace(source, afterBracket)
+            if (source.charAt(after) === '=' && source.charAt(after + 1) !== '=') {
+              events.push({
+                kind: 'subscript-assign',
+                name: ident,
+                keyStart: j + 1,
+                keyEnd: afterBracket - 1,
+                valueStart: skipHorizontalWhitespace(source, after + 1),
+              })
+              i = after + 1
+            } else {
+              const operator = augmentedAssignOperator(source, after)
+              if (operator !== null) {
+                events.push({ kind: 'mutation', name: ident })
+                i = after + operator.length
+              } else if (source.charAt(after) === '.') {
+                events.push({ kind: 'mutation', name: ident })
+              }
+            }
+          }
+        } else if (chAtJ === '.') {
+          const methodStart = skipHorizontalWhitespace(source, j + 1)
+          let methodEnd = methodStart
+          while (methodEnd < source.length && isIdentifierPart(source.charAt(methodEnd))) {
+            methodEnd++
+          }
+          const method = source.slice(methodStart, methodEnd)
+          if (MUTATING_METHODS.has(method)) events.push({ kind: 'mutation', name: ident })
+        } else if (chAtJ === ':' && source.charAt(j + 1) !== '=') {
+          const equalsIndex = skipAnnotation(source, j + 1)
+          if (equalsIndex !== -1) {
+            const p = skipHorizontalWhitespace(source, equalsIndex)
+            if (source.charAt(p) === '=' && source.charAt(p + 1) !== '=') {
+              events.push({
+                kind: 'assign',
+                name: ident,
+                valueStart: skipHorizontalWhitespace(source, p + 1),
+              })
+              i = p + 1
+            }
+          }
+        } else if (chAtJ === '=' && source.charAt(j + 1) !== '=') {
+          events.push({
+            kind: 'assign',
+            name: ident,
+            valueStart: skipHorizontalWhitespace(source, j + 1),
+          })
+          i = j + 1
+        } else {
+          const operator = augmentedAssignOperator(source, j)
+          if (operator !== null) {
+            events.push({
+              kind: 'augment',
+              name: ident,
+              operator,
+              valueStart: skipHorizontalWhitespace(source, j + operator.length),
+            })
+            i = j + operator.length
           }
         }
       }
@@ -539,7 +687,7 @@ function findAssignmentSites(source: string): AssignmentSite[] {
     atLineStart = false
     i++
   }
-  return sites
+  return events
 }
 
 function parseLiteralAt(
@@ -627,6 +775,75 @@ export function hasTopLevelRunFunction(source: string): boolean {
   return false
 }
 
+function setOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+}
+
+function setSectionUnparsed(info: PythonStaticInfo, name: SectionName): void {
+  info[name] = null
+  if (name === 'metadata') info.metadataStatus = 'unparsed'
+  else info.requirementsStatus = 'unparsed'
+}
+
+function setSectionResult(
+  info: PythonStaticInfo,
+  name: SectionName,
+  value: Record<string, unknown> | null,
+): void {
+  info[name] = value
+  if (name === 'metadata') info.metadataStatus = value === null ? 'unparsed' : 'parsed'
+  else info.requirementsStatus = value === null ? 'unparsed' : 'parsed'
+}
+
+function applySubscriptAssign(source: string, info: PythonStaticInfo, event: StaticEvent): void {
+  if (event.kind !== 'subscript-assign') return
+  const target = info[event.name]
+  if (target === null) {
+    setSectionUnparsed(info, event.name)
+    return
+  }
+  try {
+    const keyParser = new LiteralParser(source, event.keyStart)
+    const key = toPropertyKey(keyParser.parseSubscriptKey(event.keyEnd))
+    const parsed = parseLiteralAt(source, event.valueStart)
+    if (!parsed.ok) {
+      setSectionUnparsed(info, event.name)
+      return
+    }
+    setOwnProperty(target, key, parsed.value)
+  } catch (error) {
+    if (!(error instanceof ParseError)) throw error
+    setSectionUnparsed(info, event.name)
+  }
+}
+
+function applyAugment(source: string, info: PythonStaticInfo, event: StaticEvent): void {
+  if (event.kind !== 'augment') return
+  const target = info[event.name]
+  if (target === null || event.operator !== '|=') {
+    setSectionUnparsed(info, event.name)
+    return
+  }
+  const parsed = parseLiteralAt(source, event.valueStart)
+  if (
+    !parsed.ok ||
+    typeof parsed.value !== 'object' ||
+    parsed.value === null ||
+    Array.isArray(parsed.value)
+  ) {
+    setSectionUnparsed(info, event.name)
+    return
+  }
+  for (const [key, value] of Object.entries(parsed.value as Record<string, unknown>)) {
+    setOwnProperty(target, key, value)
+  }
+}
+
 export function extractPythonStaticInfo(source: string): PythonStaticInfo {
   const info: PythonStaticInfo = {
     metadata: null,
@@ -634,22 +851,23 @@ export function extractPythonStaticInfo(source: string): PythonStaticInfo {
     metadataStatus: 'missing',
     requirementsStatus: 'missing',
   }
-  for (const site of findAssignmentSites(source)) {
-    const parsed = parseLiteralAt(source, site.valueStart)
-    const value =
-      parsed.ok &&
-      typeof parsed.value === 'object' &&
-      parsed.value !== null &&
-      !Array.isArray(parsed.value)
-        ? (parsed.value as Record<string, unknown>)
-        : null
-    const status: StaticSectionStatus = value === null ? 'unparsed' : 'parsed'
-    if (site.name === 'metadata') {
-      info.metadata = value
-      info.metadataStatus = status
+  for (const event of findStaticEvents(source)) {
+    if (event.kind === 'assign') {
+      const parsed = parseLiteralAt(source, event.valueStart)
+      const value =
+        parsed.ok &&
+        typeof parsed.value === 'object' &&
+        parsed.value !== null &&
+        !Array.isArray(parsed.value)
+          ? (parsed.value as Record<string, unknown>)
+          : null
+      setSectionResult(info, event.name, value)
+    } else if (event.kind === 'subscript-assign') {
+      applySubscriptAssign(source, info, event)
+    } else if (event.kind === 'augment') {
+      applyAugment(source, info, event)
     } else {
-      info.requirements = value
-      info.requirementsStatus = status
+      setSectionUnparsed(info, event.name)
     }
   }
   return info

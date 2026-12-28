@@ -278,6 +278,28 @@ describe('detectRobotType with files', () => {
     await expect(detectRobotType(options([file]))).rejects.toThrow(/サポート範囲外/)
   })
 
+  it('detects a Flex protocol whose requirements are mutated after assignment', async () => {
+    const file = await writeTempFile(
+      'protocol.py',
+      'requirements = {"apiLevel": "2.15"}\nrequirements["robotType"] = "Flex"\ndef run(protocol):\n    pass\n',
+    )
+    const result = await detectRobotType(options([file]))
+    expect(result).toMatchObject({
+      profile: 'flex',
+      robotType: 'OT-3 Standard',
+      apiVersion: '2.15',
+      source: 'python',
+    })
+  })
+
+  it('rejects unsupported requirements mutations instead of defaulting to OT-2', async () => {
+    const file = await writeTempFile(
+      'protocol.py',
+      'requirements = {"apiLevel": "2.15"}\nrequirements.update({"robotType": "Flex"})\ndef run(protocol):\n    pass\n',
+    )
+    await expect(detectRobotType(options([file]))).rejects.toThrow(/静的に解析できませんでした/)
+  })
+
   it('uses --robot-type override without inspecting inputs', async () => {
     const result = await detectRobotType(options(['/no/such/input'], { robotTypeOverride: 'flex' }))
     expect(result).toMatchObject({

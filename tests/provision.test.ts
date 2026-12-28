@@ -836,11 +836,13 @@ describe('runCommand', () => {
     )
   })
 
-  it('forwards SIGTERM to the child, waits for it, and rejects', async () => {
-    const dir = await makeTempDir()
-    const started = path.join(dir, 'started')
-    const exited = path.join(dir, 'exited')
-    const script = `
+  it.skipIf(process.platform === 'win32')(
+    'forwards SIGTERM to the child, waits for it, and rejects',
+    async () => {
+      const dir = await makeTempDir()
+      const started = path.join(dir, 'started')
+      const exited = path.join(dir, 'exited')
+      const script = `
 const fs = require('node:fs')
 fs.writeFileSync(${JSON.stringify(started)}, '1')
 process.on('SIGTERM', () => {
@@ -851,30 +853,31 @@ process.on('SIGTERM', () => {
 })
 setInterval(() => {}, 1000)
 `
-    const previous = process.listeners('SIGTERM')
-    for (const listener of previous) process.off('SIGTERM', listener)
-    try {
-      const pending = runCommand(process.execPath, ['-e', script])
-      const settled = pending.then(
-        () => null,
-        (error: unknown) => error,
-      )
-      const deadline = Date.now() + 2000
-      while (!(await exists(started)) && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      }
-      expect(await exists(started)).toBe(true)
+      const previous = process.listeners('SIGTERM')
+      for (const listener of previous) process.off('SIGTERM', listener)
+      try {
+        const pending = runCommand(process.execPath, ['-e', script])
+        const settled = pending.then(
+          () => null,
+          (error: unknown) => error,
+        )
+        const deadline = Date.now() + 2000
+        while (!(await exists(started)) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+        expect(await exists(started)).toBe(true)
 
-      process.emit('SIGTERM', 'SIGTERM')
-      const error = await settled
-      expect(error).toBeInstanceOf(CommandCancelledError)
-      expect((error as CommandCancelledError).signal).toBe('SIGTERM')
-      expect((error as CommandCancelledError).exitCode).toBe(143)
-      expect(await exists(exited)).toBe(true)
-    } finally {
-      for (const listener of previous) process.on('SIGTERM', listener)
-    }
-  })
+        process.emit('SIGTERM', 'SIGTERM')
+        const error = await settled
+        expect(error).toBeInstanceOf(CommandCancelledError)
+        expect((error as CommandCancelledError).signal).toBe('SIGTERM')
+        expect((error as CommandCancelledError).exitCode).toBe(143)
+        expect(await exists(exited)).toBe(true)
+      } finally {
+        for (const listener of previous) process.on('SIGTERM', listener)
+      }
+    },
+  )
 
   it.skipIf(process.platform === 'win32')(
     'cleans temporary files and releases the lock when SIGTERM arrives during installation',
