@@ -177,6 +177,55 @@ describe('acquireLock', () => {
 
     expect(await exists(lockPath)).toBe(true)
   })
+
+  it('recreates the lock directory and retries when cleanup removes it while waiting', async () => {
+    const dir = await makeTempDir()
+    const lockPath = path.join(dir, 'locks', 'ot2.lock')
+    await fs.mkdir(path.dirname(lockPath), { recursive: true })
+    await fs.writeFile(lockPath, `${process.pid}\nlive-token\n`)
+    let markWaited: (() => void) | undefined
+    const waited = new Promise<void>((resolve) => {
+      markWaited = resolve
+    })
+
+    const pending = acquireLock(lockPath, {
+      timeoutMs: 1000,
+      retryMs: 5,
+      onWait: () => markWaited?.(),
+    })
+    await waited
+    await fs.rm(path.dirname(lockPath), { recursive: true, force: true })
+
+    const release = await pending
+    expect(await exists(lockPath)).toBe(true)
+    await release()
+    expect(await exists(lockPath)).toBe(false)
+  })
+
+  it('allows only one holder when many callers race to reclaim a stale lock', async () => {
+    const dir = await makeTempDir()
+    const lockPath = path.join(dir, 'locks', 'ot2.lock')
+    await fs.mkdir(path.dirname(lockPath), { recursive: true })
+    await fs.writeFile(lockPath, '2147483647\n')
+    let active = 0
+    let maxActive = 0
+
+    const contenders = Array.from({ length: 5 }, async () => {
+      const release = await acquireLock(lockPath, {
+        timeoutMs: 2000,
+        retryMs: 5,
+        reclaimSettleMs: 5,
+      })
+      active++
+      maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      active--
+      await release()
+    })
+
+    await Promise.all(contenders)
+    expect(maxActive).toBe(1)
+  })
 })
 
 describe('ensureAnalyzer', () => {

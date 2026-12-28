@@ -17,6 +17,26 @@ export interface AnalyzerIO {
   writeStderr(chunk: Buffer | string): void
 }
 
+export interface AnalyzerLaunch {
+  command: string
+  argsPrefix?: string[]
+}
+
+export type AnalyzerExecutable = string | AnalyzerLaunch
+
+function normalizeLaunch(executable: AnalyzerExecutable): {
+  command: string
+  argsPrefix: string[]
+} {
+  if (typeof executable === 'string') return { command: executable, argsPrefix: [] }
+  return { command: executable.command, argsPrefix: executable.argsPrefix ?? [] }
+}
+
+function displayLaunch(executable: AnalyzerExecutable): string {
+  const launch = normalizeLaunch(executable)
+  return [launch.command, ...launch.argsPrefix].join(' ')
+}
+
 const defaultIO: AnalyzerIO = {
   writeStdout(chunk) {
     process.stdout.write(chunk)
@@ -66,13 +86,16 @@ export function analyzerStdio(inheritStdin: boolean): ['inherit' | 'ignore', 'pi
 }
 
 function spawnAndPipeToStderr(
-  python: string,
+  executable: AnalyzerExecutable,
   args: string[],
   io: AnalyzerIO,
   inheritStdin: boolean,
 ): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(python, args, { stdio: analyzerStdio(inheritStdin) })
+    const launch = normalizeLaunch(executable)
+    const child = spawn(launch.command, [...launch.argsPrefix, ...args], {
+      stdio: analyzerStdio(inheritStdin),
+    })
     let settled = false
     let receivedSignal: NodeJS.Signals | null = null
 
@@ -102,7 +125,11 @@ function spawnAndPipeToStderr(
       if (settled) return
       settled = true
       cleanup()
-      reject(new Error(`Python analyzer を起動できません (${python}): ${error.message}`))
+      reject(
+        new Error(
+          `Python analyzer を起動できません (${displayLaunch(executable)}): ${error.message}`,
+        ),
+      )
     })
     child.on('close', (code, signal) => {
       if (settled) return
@@ -133,7 +160,7 @@ async function copyIfExists(filePath: string, io: AnalyzerIO): Promise<boolean> 
 }
 
 export async function runAnalyzer(
-  python: string,
+  python: AnalyzerExecutable,
   options: CliOptions,
   logger: Logger,
   io: AnalyzerIO = defaultIO,
@@ -149,7 +176,7 @@ export async function runAnalyzer(
 
   try {
     const args = buildAnalyzerArgs(options, tempOutputs)
-    logger.debug(`exec: ${python} ${args.join(' ')}`)
+    logger.debug(`exec: ${displayLaunch(python)} ${args.join(' ')}`)
     const code = await spawnAndPipeToStderr(python, args, io, options.leaksDebug === true)
     const copiedJson = tempOutputs.jsonStdout ? await copyIfExists(tempOutputs.jsonPath, io) : false
     const copiedHuman = tempOutputs.humanStdout

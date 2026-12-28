@@ -20,6 +20,7 @@ import type {
   ProfileStatusOptions,
 } from './provision.js'
 import { runAnalyzer, validateAnalyzerOptions } from './runAnalyzer.js'
+import type { AnalyzerLaunch } from './runAnalyzer.js'
 import type { CliOptions, RobotProfile } from './types.js'
 
 interface AnalyzeValues {
@@ -47,6 +48,7 @@ interface EnvValues {
 export interface CliDeps {
   cacheRoot?: string
   runCommand?: CommandRunner
+  launchAnalyzer?: (python: string) => AnalyzerLaunch
 }
 
 const COMMON_OPTIONS = {
@@ -185,7 +187,8 @@ async function handleAnalyze(
   )?.python
   const spec = detection.profile === 'flex' ? ANALYZERS.flex : ANALYZERS.ot2
   const python = selectedOverride ?? (await ensureAnalyzer(spec, provisionOptions(deps, log)))
-  return await runAnalyzer(python, options, log)
+  const launch = deps.launchAnalyzer !== undefined ? deps.launchAnalyzer(python) : python
+  return await runAnalyzer(launch, options, log)
 }
 
 async function handleEnvCommand(
