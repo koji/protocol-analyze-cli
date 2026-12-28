@@ -8,12 +8,14 @@ import { detectRobotType, parseRobotTypeOverride } from './detectRobotType.js'
 import { createLogger } from './logger.js'
 import type { Logger } from './logger.js'
 import {
+  acquireAnalyzer,
   cleanCache,
   ensureAnalyzer,
   getProfileStatus,
   validatePythonExecutable,
 } from './provision.js'
 import type {
+  AnalyzerLease,
   CleanCacheOptions,
   CommandRunner,
   EnsureAnalyzerOptions,
@@ -186,9 +188,20 @@ async function handleAnalyze(
     (entry) => entry.profile === detection.profile,
   )?.python
   const spec = detection.profile === 'flex' ? ANALYZERS.flex : ANALYZERS.ot2
-  const python = selectedOverride ?? (await ensureAnalyzer(spec, provisionOptions(deps, log)))
-  const launch = deps.launchAnalyzer !== undefined ? deps.launchAnalyzer(python) : python
-  return await runAnalyzer(launch, options, log)
+  let python: string
+  let lease: AnalyzerLease | undefined
+  if (selectedOverride !== undefined) {
+    python = selectedOverride
+  } else {
+    lease = await acquireAnalyzer(spec, provisionOptions(deps, log))
+    python = lease.python
+  }
+  try {
+    const launch = deps.launchAnalyzer !== undefined ? deps.launchAnalyzer(python) : python
+    return await runAnalyzer(launch, options, log)
+  } finally {
+    if (lease !== undefined) await lease.release()
+  }
 }
 
 async function handleEnvCommand(

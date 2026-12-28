@@ -363,6 +363,79 @@ async function writeReadyMarker(dir: string, marker: ReadyMarker): Promise<void>
   await fs.rename(tmp, target)
 }
 
+function leaseDirForProfile(base: string, profile: RobotProfile): string {
+  return path.join(base, 'leases', profile)
+}
+
+function parseLeasePid(name: string): number | null {
+  if (!name.endsWith('.lease')) return null
+  const stem = name.slice(0, -'.lease'.length)
+  const pidPart = stem.split('-', 1)[0] ?? ''
+  const pid = Number.parseInt(pidPart, 10)
+  return Number.isInteger(pid) && pid > 0 ? pid : null
+}
+
+async function createLease(base: string, profile: RobotProfile): Promise<() => Promise<void>> {
+  const dir = leaseDirForProfile(base, profile)
+  await fs.mkdir(dir, { recursive: true })
+  const token = newLockToken()
+  const leasePath = path.join(dir, `${process.pid}-${token}.lease`)
+  await fs.writeFile(leasePath, `${process.pid}\n${token}\n`, { flag: 'wx' })
+  return async () => {
+    await fs.rm(leasePath, { force: true })
+  }
+}
+
+async function listLiveLeases(base: string, profile: RobotProfile): Promise<string[]> {
+  const dir = leaseDirForProfile(base, profile)
+  let entries: string[]
+  try {
+    entries = await fs.readdir(dir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  const live: string[] = []
+  for (const name of entries) {
+    const pid = parseLeasePid(name)
+    if (pid === null) continue
+    const leasePath = path.join(dir, name)
+    if (!isProcessAlive(pid)) {
+      await fs.rm(leasePath, { force: true })
+      continue
+    }
+    live.push(leasePath)
+  }
+  return live
+}
+
+async function waitForLeasesToDrain(
+  base: string,
+  profiles: readonly RobotProfile[],
+  options: { timeoutMs: number; retryMs: number; onWait?: () => void },
+): Promise<void> {
+  const deadline = Date.now() + options.timeoutMs
+  let notified = false
+  while (true) {
+    let active = 0
+    for (const profile of profiles) {
+      active += (await listLiveLeases(base, profile)).length
+    }
+    if (active === 0) return
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `実行中の analyzer の完了を待てませんでした (${profiles.join(', ')})。` +
+          '時間をおいて再実行してください。',
+      )
+    }
+    if (!notified) {
+      notified = true
+      options.onWait?.()
+    }
+    await sleep(options.retryMs)
+  }
+}
+
 export interface EnsureAnalyzerOptions {
   logger?: Logger
   cacheRoot?: string
@@ -377,19 +450,14 @@ function commandOptions(options: EnsureAnalyzerOptions): CommandOptions {
   return options.env !== undefined ? { env: options.env } : {}
 }
 
-export async function ensureAnalyzer(
+async function acquireProfileLock(
   spec: AnalyzerSpec,
-  options: EnsureAnalyzerOptions = {},
-): Promise<string> {
-  const log = options.logger ?? defaultLogger
-  const runner = options.runCommand ?? runCommand
-  const base = options.cacheRoot ?? cacheRoot()
-  const dirName = profileDirName(spec)
-  const analyzersDir = path.join(base, 'analyzers')
-  const finalDir = path.join(analyzersDir, dirName)
+  options: EnsureAnalyzerOptions,
+  log: Logger,
+  base: string,
+): Promise<() => Promise<void>> {
   const lockPath = path.join(base, 'locks', `${spec.profile}.lock`)
-
-  const release = await acquireLock(lockPath, {
+  return await acquireLock(lockPath, {
     timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
     retryMs: options.lockRetryMs ?? DEFAULT_LOCK_RETRY_MS,
     onWait: () => {
@@ -398,65 +466,117 @@ export async function ensureAnalyzer(
       )
     },
   })
-  try {
-    const finalPython = pythonBinary(path.join(finalDir, '.venv'))
-    const existing = await readReadyMarker(finalDir)
-    if (existing != null && readyMarkerMatches(existing, spec) && (await fileExists(finalPython))) {
-      log.debug(`既存の ${spec.profile} 環境を再利用します: ${finalDir}`)
-      return finalPython
-    }
+}
 
-    const uv = options.uvPath ?? (await findUv(runner))
-    log.info(
-      `[protocol-analyze] ${spec.profile} 用 analyzer を構築しています ` +
-        `(${spec.packageName}==${spec.version}, Python ${spec.python})`,
+async function ensureEnvironmentLocked(
+  spec: AnalyzerSpec,
+  options: EnsureAnalyzerOptions,
+  log: Logger,
+  runner: CommandRunner,
+  base: string,
+): Promise<string> {
+  const dirName = profileDirName(spec)
+  const analyzersDir = path.join(base, 'analyzers')
+  const finalDir = path.join(analyzersDir, dirName)
+  const finalPython = pythonBinary(path.join(finalDir, '.venv'))
+  const existing = await readReadyMarker(finalDir)
+  if (existing != null && readyMarkerMatches(existing, spec) && (await fileExists(finalPython))) {
+    log.debug(`既存の ${spec.profile} 環境を再利用します: ${finalDir}`)
+    return finalPython
+  }
+
+  const uv = options.uvPath ?? (await findUv(runner))
+  log.info(
+    `[protocol-analyze] ${spec.profile} 用 analyzer を構築しています ` +
+      `(${spec.packageName}==${spec.version}, Python ${spec.python})`,
+  )
+  await fs.mkdir(analyzersDir, { recursive: true })
+  const tmpPrefix = `.tmp-${spec.profile}-`
+  for (const entry of await fs.readdir(analyzersDir)) {
+    if (entry.startsWith(tmpPrefix)) {
+      await fs.rm(path.join(analyzersDir, entry), { recursive: true, force: true })
+    }
+  }
+  const tmpDir = await fs.mkdtemp(path.join(analyzersDir, `.tmp-${dirName}-`))
+  try {
+    const venvDir = path.join(tmpDir, '.venv')
+    const python = pythonBinary(venvDir)
+    await runner(uv, ['venv', '--python', spec.python, venvDir], commandOptions(options))
+    await runner(
+      uv,
+      ['pip', 'install', '--python', python, `${spec.packageName}==${spec.version}`],
+      commandOptions(options),
     )
-    await fs.mkdir(analyzersDir, { recursive: true })
-    const tmpPrefix = `.tmp-${spec.profile}-`
-    for (const entry of await fs.readdir(analyzersDir)) {
-      if (entry.startsWith(tmpPrefix)) {
-        await fs.rm(path.join(analyzersDir, entry), { recursive: true, force: true })
-      }
-    }
-    const tmpDir = await fs.mkdtemp(path.join(analyzersDir, `.tmp-${dirName}-`))
-    try {
-      const venvDir = path.join(tmpDir, '.venv')
-      const python = pythonBinary(venvDir)
-      await runner(uv, ['venv', '--python', spec.python, venvDir], commandOptions(options))
-      await runner(
-        uv,
-        ['pip', 'install', '--python', python, `${spec.packageName}==${spec.version}`],
-        commandOptions(options),
+    const verification = await runner(
+      python,
+      ['-c', 'import opentrons; print(opentrons.__version__)'],
+      commandOptions(options),
+    )
+    const installedVersion = verification.stdout.trim()
+    if (installedVersion !== spec.version) {
+      throw new Error(
+        `インストールされた ${spec.packageName} のバージョンが一致しません: ` +
+          `期待 ${spec.version}, 実際 ${installedVersion || '(不明)'}`,
       )
-      const verification = await runner(
-        python,
-        ['-c', 'import opentrons; print(opentrons.__version__)'],
-        commandOptions(options),
-      )
-      const installedVersion = verification.stdout.trim()
-      if (installedVersion !== spec.version) {
-        throw new Error(
-          `インストールされた ${spec.packageName} のバージョンが一致しません: ` +
-            `期待 ${spec.version}, 実際 ${installedVersion || '(不明)'}`,
-        )
-      }
-      const marker: ReadyMarker = {
-        schemaVersion: 1,
-        profile: spec.profile,
-        python: spec.python,
-        packageName: spec.packageName,
-        packageVersion: spec.version,
-        createdAt: new Date().toISOString(),
-      }
-      await writeReadyMarker(tmpDir, marker)
-      await fs.rm(finalDir, { recursive: true, force: true })
-      await fs.rename(tmpDir, finalDir)
-      log.info(`[protocol-analyze] ${spec.profile} 用 analyzer の構築が完了しました`)
-      return pythonBinary(path.join(finalDir, '.venv'))
-    } catch (error) {
-      await fs.rm(tmpDir, { recursive: true, force: true })
-      throw error
     }
+    const marker: ReadyMarker = {
+      schemaVersion: 1,
+      profile: spec.profile,
+      python: spec.python,
+      packageName: spec.packageName,
+      packageVersion: spec.version,
+      createdAt: new Date().toISOString(),
+    }
+    await writeReadyMarker(tmpDir, marker)
+    await waitForLeasesToDrain(base, [spec.profile], {
+      timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
+      retryMs: options.lockRetryMs ?? DEFAULT_LOCK_RETRY_MS,
+      onWait: () => {
+        log.info(`[protocol-analyze] ${spec.profile} 用 analyzer の実行完了を待っています`)
+      },
+    })
+    await fs.rm(finalDir, { recursive: true, force: true })
+    await fs.rename(tmpDir, finalDir)
+    log.info(`[protocol-analyze] ${spec.profile} 用 analyzer の構築が完了しました`)
+    return pythonBinary(path.join(finalDir, '.venv'))
+  } catch (error) {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+    throw error
+  }
+}
+
+export async function ensureAnalyzer(
+  spec: AnalyzerSpec,
+  options: EnsureAnalyzerOptions = {},
+): Promise<string> {
+  const log = options.logger ?? defaultLogger
+  const runner = options.runCommand ?? runCommand
+  const base = options.cacheRoot ?? cacheRoot()
+  const release = await acquireProfileLock(spec, options, log, base)
+  try {
+    return await ensureEnvironmentLocked(spec, options, log, runner, base)
+  } finally {
+    await release()
+  }
+}
+
+export interface AnalyzerLease {
+  python: string
+  release: () => Promise<void>
+}
+
+export async function acquireAnalyzer(
+  spec: AnalyzerSpec,
+  options: EnsureAnalyzerOptions = {},
+): Promise<AnalyzerLease> {
+  const log = options.logger ?? defaultLogger
+  const runner = options.runCommand ?? runCommand
+  const base = options.cacheRoot ?? cacheRoot()
+  const release = await acquireProfileLock(spec, options, log, base)
+  try {
+    const python = await ensureEnvironmentLocked(spec, options, log, runner, base)
+    const releaseLease = await createLease(base, spec.profile)
+    return { python, release: releaseLease }
   } finally {
     await release()
   }
@@ -560,6 +680,14 @@ export async function cleanCache(
       releases.push(release)
     }
 
+    await waitForLeasesToDrain(base, profiles, {
+      timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
+      retryMs: options.lockRetryMs ?? DEFAULT_LOCK_RETRY_MS,
+      onWait: () => {
+        log.info('[protocol-analyze] 実行中の analyzer の完了を待っています')
+      },
+    })
+
     const analyzersDir = path.join(base, 'analyzers')
     try {
       for (const entry of await fs.readdir(analyzersDir)) {
@@ -578,6 +706,18 @@ export async function cleanCache(
         await fs.rmdir(analyzersDir)
       } catch {
         // Keep the directory if it is already gone or not empty.
+      }
+    }
+
+    const leasesDir = path.join(base, 'leases')
+    if (target === 'all') {
+      await fs.rm(leasesDir, { recursive: true, force: true })
+    } else {
+      await fs.rm(leaseDirForProfile(base, target), { recursive: true, force: true })
+      try {
+        await fs.rmdir(leasesDir)
+      } catch {
+        // Keep the directory when another profile still has leases.
       }
     }
 
@@ -616,6 +756,15 @@ export async function cleanCache(
     }
     try {
       await fs.rmdir(path.join(base, 'locks'))
+    } catch {
+      // The locks directory is absent or still in use.
+    }
+    try {
+      await fs.rmdir(path.join(base, 'leases'))
+    } catch {
+      // The leases directory is absent or still in use.
+    }
+    try {
       await fs.rmdir(base)
     } catch {
       // The cache root is absent or another process started using it again.

@@ -1,10 +1,13 @@
 import fs from 'node:fs/promises'
+import { readdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ANALYZERS } from '../src/analyzers.js'
 import { runCli } from '../src/cli.js'
 import type { CliDeps } from '../src/cli.js'
 import { createLogger } from '../src/logger.js'
+import { profileDirName, pythonBinary } from '../src/provision.js'
 
 const tempDirs: string[] = []
 
@@ -36,6 +39,36 @@ async function createShim(dir: string, body: string, name = 'fake-python.cjs'): 
 function nodeShimDeps(): CliDeps {
   return {
     launchAnalyzer: (python) => ({ command: process.execPath, argsPrefix: [python] }),
+  }
+}
+
+async function createManagedFlexEnv(cache: string): Promise<string> {
+  const spec = ANALYZERS.flex
+  const dir = path.join(cache, 'analyzers', profileDirName(spec))
+  const python = pythonBinary(path.join(dir, '.venv'))
+  await fs.mkdir(path.dirname(python), { recursive: true })
+  await fs.writeFile(python, 'placeholder')
+  await fs.writeFile(
+    path.join(dir, '.ready.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      profile: spec.profile,
+      python: spec.python,
+      packageName: spec.packageName,
+      packageVersion: spec.version,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }),
+  )
+  return python
+}
+
+function leaseFileCount(cache: string, profile: 'flex' | 'ot2'): number {
+  try {
+    return readdirSync(path.join(cache, 'leases', profile)).filter((name) =>
+      name.endsWith('.lease'),
+    ).length
+  } catch {
+    return 0
   }
 }
 
@@ -181,6 +214,60 @@ process.exit(255)
       nodeShimDeps(),
     )
     expect(code).toBe(255)
+  })
+
+  it('holds an in-use lease while the analyzer runs', async () => {
+    const dir = await makeTempDir()
+    const cache = await makeTempDir()
+    const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
+    const python = await createManagedFlexEnv(cache)
+    const shim = await createShim(
+      dir,
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+fs.writeFileSync(
+  args[args.indexOf('--json-output') + 1],
+  JSON.stringify({ result: { errors: [] } }),
+)
+process.exit(0)
+`,
+    )
+    const output = captureOutput()
+    output.mock()
+    let observedPython: string | undefined
+    let leasesDuringRun = -1
+
+    const code = await runCli([protocol, '--json-output', '-'], createLogger({ write: () => {} }), {
+      cacheRoot: cache,
+      launchAnalyzer: (selectedPython) => {
+        observedPython = selectedPython
+        leasesDuringRun = leaseFileCount(cache, 'flex')
+        return { command: process.execPath, argsPrefix: [shim] }
+      },
+    })
+
+    expect(code).toBe(0)
+    expect(observedPython).toBe(python)
+    expect(leasesDuringRun).toBe(1)
+    expect(leaseFileCount(cache, 'flex')).toBe(0)
+    expect(JSON.parse(output.stdout())).toEqual({ result: { errors: [] } })
+  })
+
+  it('releases the in-use lease when the analyzer fails', async () => {
+    const dir = await makeTempDir()
+    const cache = await makeTempDir()
+    const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
+    await createManagedFlexEnv(cache)
+    const shim = await createShim(dir, 'process.exit(255)')
+    captureOutput().mock()
+
+    const code = await runCli([protocol, '--json-output', '-'], createLogger({ write: () => {} }), {
+      cacheRoot: cache,
+      launchAnalyzer: () => ({ command: process.execPath, argsPrefix: [shim] }),
+    })
+    expect(code).toBe(255)
+    expect(leaseFileCount(cache, 'flex')).toBe(0)
   })
 
   it('rejects when no protocol candidate is found', async () => {

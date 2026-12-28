@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ANALYZERS } from '../src/analyzers.js'
 import { createLogger } from '../src/logger.js'
 import {
+  acquireAnalyzer,
   acquireLock,
   cacheRoot,
   cleanCache,
@@ -561,6 +562,88 @@ describe('ensureAnalyzer', () => {
       }),
     ).rejects.toThrow(/boom/)
     expect(await exists(profileLockPath(cache))).toBe(false)
+  })
+})
+
+describe('acquireAnalyzer', () => {
+  const silentLogger = () => createLogger({ write: () => {} })
+
+  it('creates an in-use lease and removes it on release', async () => {
+    const cache = await makeTempDir()
+    const { python } = await createReadySelector(cache, ot2)
+    const lease = await acquireAnalyzer(ot2, { cacheRoot: cache, logger: silentLogger() })
+
+    expect(lease.python).toBe(python)
+    const leaseDir = path.join(cache, 'leases', 'ot2')
+    expect((await fs.readdir(leaseDir)).filter((name) => name.endsWith('.lease'))).toHaveLength(1)
+
+    await lease.release()
+    expect((await fs.readdir(leaseDir)).filter((name) => name.endsWith('.lease'))).toEqual([])
+  })
+
+  it('waits for active leases before cleaning the environment', async () => {
+    const cache = await makeTempDir()
+    await createReadySelector(cache, ot2)
+    const envDir = path.join(cache, 'analyzers', profileDirName(ot2))
+    const lease = await acquireAnalyzer(ot2, { cacheRoot: cache, logger: silentLogger() })
+    let cleaned = false
+    const cleanPromise = cleanCache('ot2', {
+      cacheRoot: cache,
+      lockTimeoutMs: 2000,
+      lockRetryMs: 5,
+      logger: silentLogger(),
+    }).then((removed) => {
+      cleaned = true
+      return removed
+    })
+
+    const lockDeadline = Date.now() + 1000
+    while (!(await exists(profileLockPath(cache))) && Date.now() < lockDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(cleaned).toBe(false)
+    expect(await exists(envDir)).toBe(true)
+
+    await lease.release()
+    const removed = await cleanPromise
+    expect(removed).toContain(envDir)
+    expect(await exists(envDir)).toBe(false)
+  })
+
+  it('fails cleanup without deleting the environment when a lease stays active', async () => {
+    const cache = await makeTempDir()
+    await createReadySelector(cache, ot2)
+    const envDir = path.join(cache, 'analyzers', profileDirName(ot2))
+    const lease = await acquireAnalyzer(ot2, { cacheRoot: cache, logger: silentLogger() })
+
+    await expect(
+      cleanCache('ot2', {
+        cacheRoot: cache,
+        lockTimeoutMs: 40,
+        lockRetryMs: 5,
+        logger: silentLogger(),
+      }),
+    ).rejects.toThrow(/実行中の analyzer の完了を待てませんでした/)
+
+    expect(await exists(envDir)).toBe(true)
+    await lease.release()
+  })
+
+  it('removes dead lease files and cleans the environment', async () => {
+    const cache = await makeTempDir()
+    await createReadySelector(cache, ot2)
+    const envDir = path.join(cache, 'analyzers', profileDirName(ot2))
+    const leaseDir = path.join(cache, 'leases', 'ot2')
+    await fs.mkdir(leaseDir, { recursive: true })
+    const deadLease = path.join(leaseDir, '2147483647-dead.lease')
+    await fs.writeFile(deadLease, '2147483647\ndead\n')
+
+    const removed = await cleanCache('ot2', { cacheRoot: cache, logger: silentLogger() })
+
+    expect(removed).toContain(envDir)
+    expect(await exists(envDir)).toBe(false)
+    expect(await exists(deadLease)).toBe(false)
   })
 })
 
