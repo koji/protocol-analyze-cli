@@ -143,7 +143,6 @@ export async function findUv(runner: CommandRunner = runCommand): Promise<string
 const DEFAULT_LOCK_TIMEOUT_MS = 10 * 60 * 1000
 const DEFAULT_LOCK_RETRY_MS = 250
 const DEFAULT_EMPTY_LOCK_STALE_MS = 30 * 1000
-const DEFAULT_RECLAIM_SETTLE_MS = 15
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -231,19 +230,22 @@ function reclaimClaimPrefix(lockPath: string, observed: LockInfo): string {
   return `${path.basename(lockPath)}.reclaim-${key}-`
 }
 
-function claimPid(name: string, prefix: string): number | null {
-  const rest = name.slice(prefix.length)
-  const pidPart = rest.split('-', 1)[0] ?? ''
-  const pid = Number.parseInt(pidPart, 10)
-  return Number.isInteger(pid) && pid > 0 ? pid : null
-}
-
-interface LiveReclaimClaim {
+interface ReclaimClaim {
   name: string
-  mtimeNs: bigint
+  path: string
+  generation: number
+  alive: boolean
 }
 
-async function listLiveReclaimClaims(lockDir: string, prefix: string): Promise<LiveReclaimClaim[]> {
+function parseReclaimGeneration(prefix: string, name: string): number | null {
+  if (!name.startsWith(prefix)) return null
+  const rest = name.slice(prefix.length)
+  if (!/^\d+$/.test(rest)) return null
+  const generation = Number.parseInt(rest, 10)
+  return generation > 0 ? generation : null
+}
+
+async function readReclaimClaims(lockDir: string, prefix: string): Promise<ReclaimClaim[]> {
   let entries: string[]
   try {
     entries = await fs.readdir(lockDir)
@@ -251,47 +253,65 @@ async function listLiveReclaimClaims(lockDir: string, prefix: string): Promise<L
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error
   }
-  const live: LiveReclaimClaim[] = []
+  const claims: ReclaimClaim[] = []
   for (const name of entries) {
-    if (!name.startsWith(prefix)) continue
-    const fullPath = path.join(lockDir, name)
-    const pid = claimPid(name, prefix)
-    if (pid === null) continue
-    if (!isProcessAlive(pid)) {
-      await fs.rm(fullPath, { force: true })
-      continue
-    }
+    const generation = parseReclaimGeneration(prefix, name)
+    if (generation === null) continue
+    const claimPath = path.join(lockDir, name)
+    const info = await readLockInfo(claimPath)
+    claims.push({
+      name,
+      path: claimPath,
+      generation,
+      alive: info !== null && info.pid !== null && isProcessAlive(info.pid),
+    })
+  }
+  return claims
+}
+
+async function createReclaimClaim(
+  lockDir: string,
+  prefix: string,
+): Promise<{ name: string; path: string; generation: number }> {
+  for (let attempt = 0; attempt < 64; attempt++) {
+    const token = newLockToken()
+    const tempPath = path.join(lockDir, `${prefix}tmp-${process.pid}-${token}`)
     try {
-      const stat = await fs.stat(fullPath, { bigint: true })
-      live.push({ name, mtimeNs: stat.mtimeNs })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      await fs.mkdir(lockDir, { recursive: true })
+      await fs.writeFile(tempPath, `${process.pid}\n${token}\n`, { flag: 'wx' })
+      const existing = await readReclaimClaims(lockDir, prefix)
+      const maxGeneration = existing.reduce((max, claim) => Math.max(max, claim.generation), 0)
+      const generation = maxGeneration + 1
+      const name = `${prefix}${generation}`
+      const claimPath = path.join(lockDir, name)
+      try {
+        await fs.link(tempPath, claimPath)
+        return { name, path: claimPath, generation }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
+        throw error
+      }
+    } finally {
+      await fs.rm(tempPath, { force: true })
     }
   }
-  live.sort((a, b) => {
-    if (a.mtimeNs !== b.mtimeNs) return a.mtimeNs < b.mtimeNs ? -1 : 1
-    return a.name.localeCompare(b.name)
-  })
-  return live
+  throw new Error(`ロック回収用の claim を作成できませんでした (${lockDir})`)
 }
 
 async function tryReclaimStaleLock(
   lockPath: string,
   observed: LockInfo,
   emptyLockStaleMs: number,
-  settleMs: number,
 ): Promise<boolean> {
   const lockDir = path.dirname(lockPath)
   const prefix = reclaimClaimPrefix(lockPath, observed)
-  const claimToken = newLockToken()
-  const claimName = `${prefix}${process.pid}-${claimToken}`
-  const claimPath = path.join(lockDir, claimName)
-  if (!(await tryCreateLockFile(claimPath, claimToken))) return false
+  const mine = await createReclaimClaim(lockDir, prefix)
   try {
-    if (settleMs > 0) await sleep(settleMs)
-    const live = await listLiveReclaimClaims(lockDir, prefix)
+    const live = (await readReclaimClaims(lockDir, prefix))
+      .filter((claim) => claim.alive)
+      .sort((a, b) => a.generation - b.generation)
     const winner = live[0]
-    if (winner === undefined || winner.name !== claimName) return false
+    if (winner === undefined || winner.name !== mine.name) return false
     const current = await readLockInfo(lockPath)
     if (current === null) return true
     if (!sameLockFile(current, observed)) return false
@@ -299,7 +319,7 @@ async function tryReclaimStaleLock(
     await fs.rm(lockPath, { force: true })
     return true
   } finally {
-    await fs.rm(claimPath, { force: true })
+    await fs.rm(mine.path, { force: true })
   }
 }
 
@@ -307,7 +327,6 @@ export interface AcquireLockOptions {
   timeoutMs: number
   retryMs: number
   emptyLockStaleMs?: number
-  reclaimSettleMs?: number
   onWait?: () => void
 }
 
@@ -318,7 +337,6 @@ export async function acquireLock(
   await fs.mkdir(path.dirname(lockPath), { recursive: true })
   const deadline = Date.now() + options.timeoutMs
   const emptyLockStaleMs = options.emptyLockStaleMs ?? DEFAULT_EMPTY_LOCK_STALE_MS
-  const reclaimSettleMs = options.reclaimSettleMs ?? DEFAULT_RECLAIM_SETTLE_MS
   const token = newLockToken()
   let notified = false
   const wait = async (): Promise<void> => {
@@ -342,7 +360,7 @@ export async function acquireLock(
     }
     const owner = await readLockInfo(lockPath)
     if (owner !== null && isStaleLock(owner, Date.now(), emptyLockStaleMs)) {
-      if (await tryReclaimStaleLock(lockPath, owner, emptyLockStaleMs, reclaimSettleMs)) {
+      if (await tryReclaimStaleLock(lockPath, owner, emptyLockStaleMs)) {
         continue
       }
     }

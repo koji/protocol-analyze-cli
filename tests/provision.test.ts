@@ -216,7 +216,6 @@ describe('acquireLock', () => {
       const release = await acquireLock(lockPath, {
         timeoutMs: 2000,
         retryMs: 5,
-        reclaimSettleMs: 5,
       })
       active++
       maxActive = Math.max(maxActive, active)
@@ -844,13 +843,13 @@ describe('runCommand', () => {
       const exited = path.join(dir, 'exited')
       const script = `
 const fs = require('node:fs')
-fs.writeFileSync(${JSON.stringify(started)}, '1')
 process.on('SIGTERM', () => {
   setTimeout(() => {
     fs.writeFileSync(${JSON.stringify(exited)}, '1')
     process.exit(0)
   }, 40)
 })
+fs.writeFileSync(${JSON.stringify(started)}, '1')
 setInterval(() => {}, 1000)
 `
       const previous = process.listeners('SIGTERM')
@@ -892,13 +891,13 @@ const fs = require('node:fs')
 const args = process.argv.slice(2)
 if (args[0] === 'venv') process.exit(0)
 if (args[0] !== 'pip') process.exit(0)
-fs.writeFileSync(${JSON.stringify(started)}, '1')
 process.on('SIGTERM', () => {
   setTimeout(() => {
     fs.writeFileSync(${JSON.stringify(exited)}, '1')
     process.exit(0)
   }, 40)
 })
+fs.writeFileSync(${JSON.stringify(started)}, '1')
 setInterval(() => {}, 1000)
 `
       await fs.writeFile(fakeUv, source)

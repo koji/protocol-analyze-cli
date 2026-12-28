@@ -527,6 +527,7 @@ function scanBracketEnd(source: string, openIndex: number): number {
 
 function findStaticEvents(source: string): StaticEvent[] {
   const events: StaticEvent[] = []
+  const blocks: Array<{ indent: number; kind: 'def' | 'class' | 'control' }> = []
   let i = 0
   let depth = 0
   let statementStart = true
@@ -536,6 +537,19 @@ function findStaticEvents(source: string): StaticEvent[] {
   let inInlineSuite = false
   while (i < source.length) {
     const ch = source.charAt(i)
+    if (
+      atLineStart &&
+      depth === 0 &&
+      ch !== ' ' &&
+      ch !== '\t' &&
+      ch !== '\f' &&
+      ch !== '\v' &&
+      ch !== '\n' &&
+      ch !== '\r' &&
+      ch !== '#'
+    ) {
+      while (blocks.length > 0 && blocks[blocks.length - 1]!.indent >= indent) blocks.pop()
+    }
     if (ch === '#') {
       i++
       while (i < source.length && source.charAt(i) !== '\n') i++
@@ -596,92 +610,122 @@ function findStaticEvents(source: string): StaticEvent[] {
       atLineStart = false
       continue
     }
-    if (depth === 0 && statementStart && indent === 0 && isIdentifierStart(ch)) {
-      const start = i
-      while (i < source.length && isIdentifierPart(source.charAt(i))) i++
-      const ident = source.slice(start, i)
-      if (atLineStart && COMPOUND_KEYWORDS.has(ident)) lineCompoundHeader = true
-      if (ident === 'del') {
-        const nameStart = skipHorizontalWhitespace(source, i)
-        let nameEnd = nameStart
-        while (nameEnd < source.length && isIdentifierPart(source.charAt(nameEnd))) nameEnd++
-        const name = source.slice(nameStart, nameEnd)
-        if (isSectionName(name)) {
-          events.push({ kind: 'mutation', name })
-          i = nameEnd
-        }
-      } else if (isSectionName(ident)) {
-        const j = skipHorizontalWhitespace(source, i)
-        const chAtJ = source.charAt(j)
-        if (chAtJ === '[') {
-          const afterBracket = scanBracketEnd(source, j)
-          if (afterBracket === -1) {
-            events.push({ kind: 'mutation', name: ident })
+    if (depth === 0 && statementStart && isIdentifierStart(ch)) {
+      const inModuleControlFlow =
+        indent > 0 &&
+        blocks.length > 0 &&
+        !blocks.some((block) => block.kind === 'def' || block.kind === 'class')
+      if (indent === 0 || inModuleControlFlow) {
+        const start = i
+        while (i < source.length && isIdentifierPart(source.charAt(i))) i++
+        const ident = source.slice(start, i)
+        const recordEvent = (event: StaticEvent): void => {
+          if (inModuleControlFlow && event.kind !== 'mutation') {
+            events.push({ kind: 'mutation', name: event.name })
           } else {
-            const after = skipHorizontalWhitespace(source, afterBracket)
-            if (source.charAt(after) === '=' && source.charAt(after + 1) !== '=') {
-              events.push({
-                kind: 'subscript-assign',
-                name: ident,
-                keyStart: j + 1,
-                keyEnd: afterBracket - 1,
-                valueStart: skipHorizontalWhitespace(source, after + 1),
-              })
-              i = after + 1
+            events.push(event)
+          }
+        }
+        if (atLineStart && COMPOUND_KEYWORDS.has(ident)) {
+          lineCompoundHeader = true
+          if (ident === 'def') {
+            blocks.push({ indent, kind: 'def' })
+          } else if (ident === 'class') {
+            blocks.push({ indent, kind: 'class' })
+          } else if (ident === 'async') {
+            const nextStart = skipHorizontalWhitespace(source, i)
+            let nextEnd = nextStart
+            while (nextEnd < source.length && isIdentifierPart(source.charAt(nextEnd))) nextEnd++
+            blocks.push({
+              indent,
+              kind: source.slice(nextStart, nextEnd) === 'def' ? 'def' : 'control',
+            })
+          } else {
+            blocks.push({ indent, kind: 'control' })
+          }
+        }
+        if (ident === 'del') {
+          const nameStart = skipHorizontalWhitespace(source, i)
+          let nameEnd = nameStart
+          while (nameEnd < source.length && isIdentifierPart(source.charAt(nameEnd))) nameEnd++
+          const name = source.slice(nameStart, nameEnd)
+          if (isSectionName(name)) {
+            recordEvent({ kind: 'mutation', name })
+            i = nameEnd
+          }
+        } else if (isSectionName(ident)) {
+          const j = skipHorizontalWhitespace(source, i)
+          const chAtJ = source.charAt(j)
+          if (chAtJ === '[') {
+            const afterBracket = scanBracketEnd(source, j)
+            if (afterBracket === -1) {
+              recordEvent({ kind: 'mutation', name: ident })
             } else {
-              const operator = augmentedAssignOperator(source, after)
-              if (operator !== null) {
-                events.push({ kind: 'mutation', name: ident })
-                i = after + operator.length
-              } else if (source.charAt(after) === '.') {
-                events.push({ kind: 'mutation', name: ident })
+              const after = skipHorizontalWhitespace(source, afterBracket)
+              if (source.charAt(after) === '=' && source.charAt(after + 1) !== '=') {
+                recordEvent({
+                  kind: 'subscript-assign',
+                  name: ident,
+                  keyStart: j + 1,
+                  keyEnd: afterBracket - 1,
+                  valueStart: skipHorizontalWhitespace(source, after + 1),
+                })
+                i = after + 1
+              } else {
+                const operator = augmentedAssignOperator(source, after)
+                if (operator !== null) {
+                  recordEvent({ kind: 'mutation', name: ident })
+                  i = after + operator.length
+                } else if (source.charAt(after) === '.') {
+                  recordEvent({ kind: 'mutation', name: ident })
+                }
               }
             }
-          }
-        } else if (chAtJ === '.') {
-          const methodStart = skipHorizontalWhitespace(source, j + 1)
-          let methodEnd = methodStart
-          while (methodEnd < source.length && isIdentifierPart(source.charAt(methodEnd))) {
-            methodEnd++
-          }
-          const method = source.slice(methodStart, methodEnd)
-          if (MUTATING_METHODS.has(method)) events.push({ kind: 'mutation', name: ident })
-        } else if (chAtJ === ':' && source.charAt(j + 1) !== '=') {
-          const equalsIndex = skipAnnotation(source, j + 1)
-          if (equalsIndex !== -1) {
-            const p = skipHorizontalWhitespace(source, equalsIndex)
-            if (source.charAt(p) === '=' && source.charAt(p + 1) !== '=') {
-              events.push({
-                kind: 'assign',
+          } else if (chAtJ === '.') {
+            const methodStart = skipHorizontalWhitespace(source, j + 1)
+            let methodEnd = methodStart
+            while (methodEnd < source.length && isIdentifierPart(source.charAt(methodEnd))) {
+              methodEnd++
+            }
+            const method = source.slice(methodStart, methodEnd)
+            if (MUTATING_METHODS.has(method)) recordEvent({ kind: 'mutation', name: ident })
+          } else if (chAtJ === ':' && source.charAt(j + 1) !== '=') {
+            const equalsIndex = skipAnnotation(source, j + 1)
+            if (equalsIndex !== -1) {
+              const p = skipHorizontalWhitespace(source, equalsIndex)
+              if (source.charAt(p) === '=' && source.charAt(p + 1) !== '=') {
+                recordEvent({
+                  kind: 'assign',
+                  name: ident,
+                  valueStart: skipHorizontalWhitespace(source, p + 1),
+                })
+                i = p + 1
+              }
+            }
+          } else if (chAtJ === '=' && source.charAt(j + 1) !== '=') {
+            recordEvent({
+              kind: 'assign',
+              name: ident,
+              valueStart: skipHorizontalWhitespace(source, j + 1),
+            })
+            i = j + 1
+          } else {
+            const operator = augmentedAssignOperator(source, j)
+            if (operator !== null) {
+              recordEvent({
+                kind: 'augment',
                 name: ident,
-                valueStart: skipHorizontalWhitespace(source, p + 1),
+                operator,
+                valueStart: skipHorizontalWhitespace(source, j + operator.length),
               })
-              i = p + 1
+              i = j + operator.length
             }
           }
-        } else if (chAtJ === '=' && source.charAt(j + 1) !== '=') {
-          events.push({
-            kind: 'assign',
-            name: ident,
-            valueStart: skipHorizontalWhitespace(source, j + 1),
-          })
-          i = j + 1
-        } else {
-          const operator = augmentedAssignOperator(source, j)
-          if (operator !== null) {
-            events.push({
-              kind: 'augment',
-              name: ident,
-              operator,
-              valueStart: skipHorizontalWhitespace(source, j + operator.length),
-            })
-            i = j + operator.length
-          }
         }
+        statementStart = false
+        atLineStart = false
+        continue
       }
-      statementStart = false
-      atLineStart = false
-      continue
     }
     statementStart = false
     atLineStart = false

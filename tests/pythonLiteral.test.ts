@@ -241,4 +241,42 @@ requirements["robotType"] = "Flex"
     expect(beforeAssignment.requirements).toBeNull()
     expect(beforeAssignment.requirementsStatus).toBe('unparsed')
   })
+
+  it('marks sections unparsed for writes inside module-level control flow', () => {
+    const mutated = extractPythonStaticInfo(`
+requirements = {"apiLevel": "2.15"}
+if True:
+    requirements["robotType"] = "Flex"
+`)
+    expect(mutated.requirements).toBeNull()
+    expect(mutated.requirementsStatus).toBe('unparsed')
+
+    const assigned = extractPythonStaticInfo(`
+if cond:
+    requirements = {"robotType": "Flex", "apiLevel": "2.15"}
+`)
+    expect(assigned.requirements).toBeNull()
+    expect(assigned.requirementsStatus).toBe('unparsed')
+
+    const resetByLaterTopLevel = extractPythonStaticInfo(`
+requirements = {"apiLevel": "2.15"}
+if cond:
+    requirements["robotType"] = "Flex"
+requirements = {"apiLevel": "2.16"}
+`)
+    expect(resetByLaterTopLevel.requirements).toEqual({ apiLevel: '2.16' })
+    expect(resetByLaterTopLevel.requirementsStatus).toBe('parsed')
+  })
+
+  it('ignores writes inside function and class bodies', () => {
+    const info = extractPythonStaticInfo(`
+requirements = {"apiLevel": "2.15"}
+class Helper:
+    requirements = {"robotType": "Flex"}
+def run(protocol):
+    requirements["robotType"] = "Flex"
+`)
+    expect(info.requirements).toEqual({ apiLevel: '2.15' })
+    expect(info.requirementsStatus).toBe('parsed')
+  })
 })

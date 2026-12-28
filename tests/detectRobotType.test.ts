@@ -300,6 +300,14 @@ describe('detectRobotType with files', () => {
     await expect(detectRobotType(options([file]))).rejects.toThrow(/静的に解析できませんでした/)
   })
 
+  it('rejects requirements writes inside module-level control flow', async () => {
+    const file = await writeTempFile(
+      'protocol.py',
+      'requirements = {"apiLevel": "2.15"}\nif True:\n    requirements["robotType"] = "Flex"\ndef run(protocol):\n    pass\n',
+    )
+    await expect(detectRobotType(options([file]))).rejects.toThrow(/静的に解析できませんでした/)
+  })
+
   it('uses --robot-type override without inspecting inputs', async () => {
     const result = await detectRobotType(options(['/no/such/input'], { robotTypeOverride: 'flex' }))
     expect(result).toMatchObject({
