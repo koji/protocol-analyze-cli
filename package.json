@@ -1,23 +1,43 @@
 {
   "name": "protocol-analyze-cli",
   "version": "0.0.1",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "description": "Analyze Opentrons Python and JSON protocols with pinned Flex and OT-2 analyzers",
+  "main": "./dist/cli.js",
+  "bin": {
+    "protocol-analyze": "dist/cli.js"
   },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node --input-type=module -e \"import fs from 'node:fs'; fs.chmodSync('dist/cli.js', 0o755)\"",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "test": "vitest run",
+    "lint": "oxlint src tests vitest.config.ts",
+    "fmt": "oxfmt src tests vitest.config.ts",
+    "fmt:check": "oxfmt --check src tests vitest.config.ts",
+    "prepublishOnly": "pnpm build",
+    "publish:npm": "npm publish"
+  },
+  "packageManager": "pnpm@12.30.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/koji/protocol-analyze-cli.git"
   },
   "keywords": [],
-  "type": "commonjs",
+  "type": "module",
   "bugs": {
     "url": "https://github.com/koji/protocol-analyze-cli/issues"
   },
   "homepage": "https://github.com/koji/protocol-analyze-cli#readme",
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "typescript": "^7.1.2"
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }
