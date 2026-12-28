@@ -12,7 +12,7 @@ TypeScript 製の CLI から、Flex 用と OT-2 用の 2 つの Python analyzer 
 
 前提:
 
-- Node.js は v20 以上（`node:util` の `parseArgs` と `node:child_process` を使用）
+- Node.js は v22.12 以上（`node:util` の `parseArgs` と `node:child_process` を使用）
 - `uv` はユーザー環境の PATH にあるか、`PROTOCOL_ANALYZE_UV_PATH` で指定する
 - 初回実行時のみネットワーク接続が必要。構築後はオフラインで動作する
 
@@ -326,8 +326,9 @@ async function findUv(): Promise<string> {
 
 ### 6.3 構築の冪等性と排他制御
 
-- `<cacheRoot>/locks/<profileDirName>.lock` を `O_CREAT | O_EXCL` で作成してロックする
+- `<cacheRoot>/locks/<profile>.lock` を `O_CREAT | O_EXCL` で作成してロックする（PID とトークンを書き、解放時はトークンが一致する場合だけ削除する）
 - ロック取得を一定間隔でリトライし、タイムアウトで失敗させる
+- 死んだプロセスのロックと古い空ロックは `.reclaim` ファイルで直列化して回収する
 - ロック取得後に `.ready.json` とマニフェストを比較する
 - 一致すれば既存環境を再利用する
 - 一致しなければ一時ディレクトリで構築し、完了後に rename する

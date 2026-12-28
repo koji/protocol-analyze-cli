@@ -4,7 +4,12 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createLogger } from '../src/logger.js'
 import type { Logger } from '../src/logger.js'
-import { buildAnalyzerArgs, runAnalyzer, validateAnalyzerOptions } from '../src/runAnalyzer.js'
+import {
+  analyzerStdio,
+  buildAnalyzerArgs,
+  runAnalyzer,
+  validateAnalyzerOptions,
+} from '../src/runAnalyzer.js'
 import type { AnalyzerIO, TempOutputs } from '../src/runAnalyzer.js'
 import type { CliOptions } from '../src/types.js'
 
@@ -114,8 +119,6 @@ describe('buildAnalyzerArgs', () => {
       '-m',
       'opentrons.cli',
       'analyze',
-      'a.py',
-      'b.json',
       '--check',
       '--rtp-values',
       'values.json',
@@ -131,6 +134,9 @@ describe('buildAnalyzerArgs', () => {
       '/tmp/analysis.json',
       '--human-json-output',
       '/tmp/analysis.human.json',
+      '--',
+      'a.py',
+      'b.json',
     ])
   })
 
@@ -148,11 +154,12 @@ describe('buildAnalyzerArgs', () => {
       '-m',
       'opentrons.cli',
       'analyze',
-      'protocol.py',
       '--json-output',
       'out.json',
       '--human-json-output',
       'human.json',
+      '--',
+      'protocol.py',
     ])
   })
 
@@ -163,17 +170,36 @@ describe('buildAnalyzerArgs', () => {
       jsonPath: '/tmp/unused.json',
       humanPath: '/tmp/unused.human.json',
     })
-    expect(args).toEqual(['-m', 'opentrons.cli', 'analyze', 'protocol.py', '--check'])
+    expect(args).toEqual(['-m', 'opentrons.cli', 'analyze', '--check', '--', 'protocol.py'])
+  })
+
+  it('terminates options before forwarding option-like input paths', () => {
+    const args = buildAnalyzerArgs(baseOptions({ check: true, inputs: ['--protocol.py'] }), {
+      jsonStdout: false,
+      humanStdout: false,
+      jsonPath: '/tmp/unused.json',
+      humanPath: '/tmp/unused.human.json',
+    })
+    expect(args.slice(-2)).toEqual(['--', '--protocol.py'])
+  })
+})
+
+describe('analyzerStdio', () => {
+  it('inherits stdin only for interactive leak debugging', () => {
+    expect(analyzerStdio(false)).toEqual(['ignore', 'pipe', 'pipe'])
+    expect(analyzerStdio(true)).toEqual(['inherit', 'pipe', 'pipe'])
   })
 })
 
 describe('runAnalyzer', () => {
-  it('moves python stdout to stderr, writes temp json to stdout, and cleans up', async () => {
-    const dir = await makeTempDir()
-    const shim = await createShim(
-      dir,
-      'fake-python.cjs',
-      `
+  it.skipIf(process.platform === 'win32')(
+    'moves python stdout to stderr, writes temp json to stdout, and cleans up',
+    async () => {
+      const dir = await makeTempDir()
+      const shim = await createShim(
+        dir,
+        'fake-python.cjs',
+        `
 const fs = require('node:fs')
 const args = process.argv.slice(2)
 const outIndex = args.indexOf('--json-output')
@@ -183,160 +209,179 @@ console.error('OUT_DIR=' + require('node:path').dirname(outPath))
 fs.writeFileSync(outPath, JSON.stringify({ result: { errors: [] } }))
 process.exit(0)
 `,
-    )
-    const captured = captureIO()
-    const code = await runAnalyzer(
-      shim,
-      baseOptions({ jsonOutput: '-' }),
-      silentLogger(),
-      captured.io,
-    )
+      )
+      const captured = captureIO()
+      const code = await runAnalyzer(
+        shim,
+        baseOptions({ jsonOutput: '-' }),
+        silentLogger(),
+        captured.io,
+      )
 
-    expect(code).toBe(0)
-    expect(captured.stdout()).toBe('{"result":{"errors":[]}}')
-    expect(captured.stderr()).toContain('protocol print noise')
-    const outDirLine = captured
-      .stderr()
-      .split('\n')
-      .find((line) => line.startsWith('OUT_DIR='))
-    expect(outDirLine).toBeDefined()
-    const tempDir = outDirLine!.slice('OUT_DIR='.length)
-    await expect(fs.access(tempDir)).rejects.toThrow(/ENOENT/)
-  })
+      expect(code).toBe(0)
+      expect(captured.stdout()).toBe('{"result":{"errors":[]}}')
+      expect(captured.stderr()).toContain('protocol print noise')
+      const outDirLine = captured
+        .stderr()
+        .split('\n')
+        .find((line) => line.startsWith('OUT_DIR='))
+      expect(outDirLine).toBeDefined()
+      const tempDir = outDirLine!.slice('OUT_DIR='.length)
+      await expect(fs.access(tempDir)).rejects.toThrow(/ENOENT/)
+    },
+  )
 
-  it('writes human json to stdout when requested with -', async () => {
-    const dir = await makeTempDir()
-    const shim = await createShim(
-      dir,
-      'fake-python.cjs',
-      `
+  it.skipIf(process.platform === 'win32')(
+    'writes human json to stdout when requested with -',
+    async () => {
+      const dir = await makeTempDir()
+      const shim = await createShim(
+        dir,
+        'fake-python.cjs',
+        `
 const fs = require('node:fs')
 const args = process.argv.slice(2)
 const humanIndex = args.indexOf('--human-json-output')
 fs.writeFileSync(args[humanIndex + 1], JSON.stringify({ result: { human: true } }))
 process.exit(0)
 `,
-    )
-    const captured = captureIO()
-    const code = await runAnalyzer(
-      shim,
-      baseOptions({ humanJsonOutput: '-' }),
-      silentLogger(),
-      captured.io,
-    )
+      )
+      const captured = captureIO()
+      const code = await runAnalyzer(
+        shim,
+        baseOptions({ humanJsonOutput: '-' }),
+        silentLogger(),
+        captured.io,
+      )
 
-    expect(code).toBe(0)
-    expect(captured.stdout()).toBe('{"result":{"human":true}}')
-  })
+      expect(code).toBe(0)
+      expect(captured.stdout()).toBe('{"result":{"human":true}}')
+    },
+  )
 
-  it('emits json to stdout even when --check exits non-zero with a result file', async () => {
-    const dir = await makeTempDir()
-    const shim = await createShim(
-      dir,
-      'fake-python.cjs',
-      `
+  it.skipIf(process.platform === 'win32')(
+    'emits json to stdout even when --check exits non-zero with a result file',
+    async () => {
+      const dir = await makeTempDir()
+      const shim = await createShim(
+        dir,
+        'fake-python.cjs',
+        `
 const fs = require('node:fs')
 const args = process.argv.slice(2)
 const outPath = args[args.indexOf('--json-output') + 1]
 fs.writeFileSync(outPath, JSON.stringify({ result: { errors: ['broken'] } }))
 process.exit(255)
 `,
-    )
-    const captured = captureIO()
-    const code = await runAnalyzer(
-      shim,
-      baseOptions({ check: true, jsonOutput: '-' }),
-      silentLogger(),
-      captured.io,
-    )
+      )
+      const captured = captureIO()
+      const code = await runAnalyzer(
+        shim,
+        baseOptions({ check: true, jsonOutput: '-' }),
+        silentLogger(),
+        captured.io,
+      )
 
-    expect(code).toBe(255)
-    expect(captured.stdout()).toBe('{"result":{"errors":["broken"]}}')
-  })
+      expect(code).toBe(255)
+      expect(captured.stdout()).toBe('{"result":{"errors":["broken"]}}')
+    },
+  )
 
-  it('propagates exit codes and leaves stdout empty when no output file exists', async () => {
-    const dir = await makeTempDir()
-    const shim = await createShim(
-      dir,
-      'fake-python.cjs',
-      `
+  it.skipIf(process.platform === 'win32')(
+    'propagates exit codes and leaves stdout empty when no output file exists',
+    async () => {
+      const dir = await makeTempDir()
+      const shim = await createShim(
+        dir,
+        'fake-python.cjs',
+        `
 console.log('some log line')
 process.exit(7)
 `,
-    )
-    const captured = captureIO()
-    const code = await runAnalyzer(
-      shim,
-      baseOptions({ jsonOutput: '-' }),
-      silentLogger(),
-      captured.io,
-    )
+      )
+      const captured = captureIO()
+      const code = await runAnalyzer(
+        shim,
+        baseOptions({ jsonOutput: '-' }),
+        silentLogger(),
+        captured.io,
+      )
 
-    expect(code).toBe(7)
-    expect(captured.stdout()).toBe('')
-    expect(captured.stderr()).toContain('some log line')
-  })
+      expect(code).toBe(7)
+      expect(captured.stdout()).toBe('')
+      expect(captured.stderr()).toContain('some log line')
+    },
+  )
 
-  it('passes an explicit output path to python and leaves stdout untouched', async () => {
-    const dir = await makeTempDir()
-    const outFile = path.join(dir, 'result.json')
-    const shim = await createShim(
-      dir,
-      'fake-python.cjs',
-      `
+  it.skipIf(process.platform === 'win32')(
+    'passes an explicit output path to python and leaves stdout untouched',
+    async () => {
+      const dir = await makeTempDir()
+      const outFile = path.join(dir, 'result.json')
+      const shim = await createShim(
+        dir,
+        'fake-python.cjs',
+        `
 const fs = require('node:fs')
 const args = process.argv.slice(2)
 const outPath = args[args.indexOf('--json-output') + 1]
 fs.writeFileSync(outPath, JSON.stringify({ ok: true }))
 process.exit(0)
 `,
-    )
-    const captured = captureIO()
-    const code = await runAnalyzer(
-      shim,
-      baseOptions({ jsonOutput: outFile }),
-      silentLogger(),
-      captured.io,
-    )
+      )
+      const captured = captureIO()
+      const code = await runAnalyzer(
+        shim,
+        baseOptions({ jsonOutput: outFile }),
+        silentLogger(),
+        captured.io,
+      )
 
-    expect(code).toBe(0)
-    expect(captured.stdout()).toBe('')
-    expect(JSON.parse(await fs.readFile(outFile, 'utf8'))).toEqual({ ok: true })
-  })
+      expect(code).toBe(0)
+      expect(captured.stdout()).toBe('')
+      expect(JSON.parse(await fs.readFile(outFile, 'utf8'))).toEqual({ ok: true })
+    },
+  )
 
-  it('maps child termination by signal to 128 + signal', async () => {
-    const dir = await makeTempDir()
-    const shim = await createShim(
-      dir,
-      'fake-python.cjs',
-      `
+  it.skipIf(process.platform === 'win32')(
+    'maps child termination by signal to 128 + signal',
+    async () => {
+      const dir = await makeTempDir()
+      const shim = await createShim(
+        dir,
+        'fake-python.cjs',
+        `
 process.kill(process.pid, 'SIGINT')
 `,
-    )
-    const captured = captureIO()
-    const code = await runAnalyzer(
-      shim,
-      baseOptions({ jsonOutput: '-' }),
-      silentLogger(),
-      captured.io,
-    )
-    expect(code).toBe(130)
-  })
+      )
+      const captured = captureIO()
+      const code = await runAnalyzer(
+        shim,
+        baseOptions({ jsonOutput: '-' }),
+        silentLogger(),
+        captured.io,
+      )
+      expect(code).toBe(130)
+    },
+  )
 
-  it('rejects when the analyzer succeeds without creating the stdout output file', async () => {
-    const dir = await makeTempDir()
-    const shim = await createShim(
-      dir,
-      'fake-python.cjs',
-      `
+  it.skipIf(process.platform === 'win32')(
+    'rejects when the analyzer succeeds without creating the stdout output file',
+    async () => {
+      const dir = await makeTempDir()
+      const shim = await createShim(
+        dir,
+        'fake-python.cjs',
+        `
 process.exit(0)
 `,
-    )
-    const captured = captureIO()
-    await expect(
-      runAnalyzer(shim, baseOptions({ jsonOutput: '-' }), silentLogger(), captured.io),
-    ).rejects.toThrow(/JSON 出力が生成されませんでした/)
-  })
+      )
+      const captured = captureIO()
+      await expect(
+        runAnalyzer(shim, baseOptions({ jsonOutput: '-' }), silentLogger(), captured.io),
+      ).rejects.toThrow(/JSON 出力が生成されませんでした/)
+    },
+  )
 
   it('rejects when the python executable cannot be started', async () => {
     await expect(

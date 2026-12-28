@@ -95,12 +95,14 @@ describe('runCli analyze', () => {
     ).rejects.toThrow(/--robot-type/)
   })
 
-  it('analyzes a detected Flex protocol with an injected python override', async () => {
-    const dir = await makeTempDir()
-    const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
-    const shim = await createShim(
-      dir,
-      `
+  it.skipIf(process.platform === 'win32')(
+    'analyzes a detected Flex protocol with an injected python override',
+    async () => {
+      const dir = await makeTempDir()
+      const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
+      const shim = await createShim(
+        dir,
+        `
 const fs = require('node:fs')
 const args = process.argv.slice(2)
 const outPath = args[args.indexOf('--json-output') + 1]
@@ -108,67 +110,74 @@ console.log('flex protocol output')
 fs.writeFileSync(outPath, JSON.stringify({ result: { errors: [] }, robotType: 'OT-3 Standard' }))
 process.exit(0)
 `,
-    )
-    const output = captureOutput()
-    output.mock()
-    const logger = createLogger({ write: () => {} })
+      )
+      const output = captureOutput()
+      output.mock()
+      const logger = createLogger({ write: () => {} })
 
-    const code = await runCli([protocol, '--flex-python', shim, '--json-output', '-'], logger)
+      const code = await runCli([protocol, '--flex-python', shim, '--json-output', '-'], logger)
 
-    expect(code).toBe(0)
-    expect(JSON.parse(output.stdout())).toEqual({
-      result: { errors: [] },
-      robotType: 'OT-3 Standard',
-    })
-    expect(output.stderr()).toContain('flex protocol output')
-  })
+      expect(code).toBe(0)
+      expect(JSON.parse(output.stdout())).toEqual({
+        result: { errors: [] },
+        robotType: 'OT-3 Standard',
+      })
+      expect(output.stderr()).toContain('flex protocol output')
+    },
+  )
 
-  it('analyzes a default OT-2 python protocol and logs detection in verbose mode', async () => {
-    const dir = await makeTempDir()
-    const protocol = await writeFile(dir, 'protocol.py', ot2Protocol)
-    const shim = await createShim(
-      dir,
-      `
+  it.skipIf(process.platform === 'win32')(
+    'analyzes a default OT-2 python protocol and logs detection in verbose mode',
+    async () => {
+      const dir = await makeTempDir()
+      const protocol = await writeFile(dir, 'protocol.py', ot2Protocol)
+      const shim = await createShim(
+        dir,
+        `
 const fs = require('node:fs')
 const args = process.argv.slice(2)
 const outPath = args[args.indexOf('--json-output') + 1]
 fs.writeFileSync(outPath, JSON.stringify({ result: { errors: [] }, robotType: 'OT-2 Standard' }))
 process.exit(0)
 `,
-    )
-    const output = captureOutput()
-    output.mock()
-    const logMessages: string[] = []
-    const logger = createLogger({ verbose: true, write: (chunk) => logMessages.push(chunk) })
+      )
+      const output = captureOutput()
+      output.mock()
+      const logMessages: string[] = []
+      const logger = createLogger({ verbose: true, write: (chunk) => logMessages.push(chunk) })
 
-    const code = await runCli(
-      ['analyze', protocol, '--ot2-python', shim, '--json-output', '-', '--verbose'],
-      logger,
-    )
+      const code = await runCli(
+        ['analyze', protocol, '--ot2-python', shim, '--json-output', '-', '--verbose'],
+        logger,
+      )
 
-    expect(code).toBe(0)
-    expect(JSON.parse(output.stdout()).robotType).toBe('OT-2 Standard')
-    expect(logMessages.join('')).toContain('robotType=OT-2 Standard profile=ot2')
-    expect(logMessages.join('')).toContain('exec:')
-  })
+      expect(code).toBe(0)
+      expect(JSON.parse(output.stdout()).robotType).toBe('OT-2 Standard')
+      expect(logMessages.join('')).toContain('robotType=OT-2 Standard profile=ot2')
+      expect(logMessages.join('')).toContain('exec:')
+    },
+  )
 
-  it('propagates the analyzer exit code from --check', async () => {
-    const dir = await makeTempDir()
-    const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
-    const shim = await createShim(
-      dir,
-      `
+  it.skipIf(process.platform === 'win32')(
+    'propagates the analyzer exit code from --check',
+    async () => {
+      const dir = await makeTempDir()
+      const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
+      const shim = await createShim(
+        dir,
+        `
 process.exit(255)
 `,
-    )
-    captureOutput().mock()
+      )
+      captureOutput().mock()
 
-    const code = await runCli(
-      ['analyze', protocol, '--flex-python', shim, '--check'],
-      createLogger({ write: () => {} }),
-    )
-    expect(code).toBe(255)
-  })
+      const code = await runCli(
+        ['analyze', protocol, '--flex-python', shim, '--check'],
+        createLogger({ write: () => {} }),
+      )
+      expect(code).toBe(255)
+    },
+  )
 
   it('rejects when no protocol candidate is found', async () => {
     const dir = await makeTempDir()
@@ -224,42 +233,54 @@ process.exit(255)
     expect(output.stdout()).toContain(pkg.version)
   })
 
-  it('validates the unselected python override and warns when it is unused', async () => {
-    const dir = await makeTempDir()
-    const protocol = await writeFile(dir, 'protocol.py', ot2Protocol)
-    captureOutput().mock()
+  it.skipIf(process.platform === 'win32')(
+    'validates the unselected python override and warns when it is unused',
+    async () => {
+      const dir = await makeTempDir()
+      const protocol = await writeFile(dir, 'protocol.py', ot2Protocol)
+      captureOutput().mock()
 
-    await expect(
-      runCli(
+      await expect(
+        runCli(
+          [
+            'analyze',
+            protocol,
+            '--flex-python',
+            path.join(dir, 'missing-python'),
+            '--ot2-python',
+            await createShim(dir, 'process.exit(0)', 'ot2-python.cjs'),
+            '--check',
+          ],
+          createLogger({ write: () => {} }),
+        ),
+      ).rejects.toThrow(/Python 実行ファイル/)
+
+      const messages: string[] = []
+      const logger = createLogger({ write: (chunk) => messages.push(chunk) })
+      const code = await runCli(
         [
           'analyze',
           protocol,
-          '--flex-python',
-          path.join(dir, 'missing-python'),
           '--ot2-python',
-          await createShim(dir, 'process.exit(0)', 'ot2-python.cjs'),
+          await createShim(dir, 'process.exit(0)', 'ot2-python-2.cjs'),
+          '--flex-python',
+          await createShim(dir, 'process.exit(0)', 'flex-python.cjs'),
           '--check',
         ],
-        createLogger({ write: () => {} }),
-      ),
-    ).rejects.toThrow(/Python 実行ファイル/)
+        logger,
+      )
+      expect(code).toBe(0)
+      expect(messages.join('')).toContain('--flex-python は使用されません')
+    },
+  )
 
-    const messages: string[] = []
-    const logger = createLogger({ write: (chunk) => messages.push(chunk) })
-    const code = await runCli(
-      [
-        'analyze',
-        protocol,
-        '--ot2-python',
-        await createShim(dir, 'process.exit(0)', 'ot2-python-2.cjs'),
-        '--flex-python',
-        await createShim(dir, 'process.exit(0)', 'flex-python.cjs'),
-        '--check',
-      ],
-      logger,
-    )
-    expect(code).toBe(0)
-    expect(messages.join('')).toContain('--flex-python は使用されません')
+  it('does not treat arguments after -- as help or version flags', async () => {
+    await expect(
+      runCli(['analyze', '--check', '--', '--help'], createLogger({ write: () => {} })),
+    ).rejects.toThrow(/入力パスが見つかりません/)
+    await expect(
+      runCli(['analyze', '--check', '--', '--version'], createLogger({ write: () => {} })),
+    ).rejects.toThrow(/入力パスが見つかりません/)
   })
 })
 
@@ -267,6 +288,11 @@ describe('runCli env', () => {
   it('explains the required env subcommand', async () => {
     await expect(runCli(['env'])).rejects.toThrow(/env サブコマンド/)
     await expect(runCli(['env', 'bogus'])).rejects.toThrow(/env サブコマンド/)
+  })
+
+  it('rejects extra positional arguments for env commands', async () => {
+    await expect(runCli(['env', 'clean', 'ot2', '--yes'])).rejects.toThrow(/追加の引数/)
+    await expect(runCli(['env', 'setup', 'extra'])).rejects.toThrow(/追加の引数/)
   })
 
   it('rejects invalid --profile values for clean', async () => {

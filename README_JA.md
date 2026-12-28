@@ -9,7 +9,7 @@ Opentrons の Python / JSON プロトコルを、Flex 用と OT-2 用の固定�
 
 ## 必要環境
 
-- Node.js 20 以上
+- Node.js 22.12 以上
 - `uv`（PATH 上にあるか、`PROTOCOL_ANALYZE_UV_PATH` で指定）
 
 ## ビルド

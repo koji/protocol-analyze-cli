@@ -10,7 +10,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node --input-type=module -e \"import fs from 'node:fs'; fs.chmodSync('dist/cli.js', 0o755)\"",

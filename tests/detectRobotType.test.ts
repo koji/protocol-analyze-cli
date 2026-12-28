@@ -153,6 +153,25 @@ describe('detectFromPython', () => {
   it('reports unparsed requirements separately from missing apiLevel', () => {
     expect(() => detectFromPython(pythonInfo(null, 'unparsed'))).toThrow(/静的に解析できません/)
   })
+
+  it('falls back to metadata apiLevel when requirements omits it', () => {
+    expect(
+      detectFromPython({
+        metadata: { apiLevel: '2.14' },
+        metadataStatus: 'parsed',
+        requirements: null,
+        requirementsStatus: 'missing',
+      }),
+    ).toMatchObject({ profile: 'ot2', robotType: 'OT-2 Standard', apiVersion: '2.14' })
+    expect(
+      detectFromPython({
+        metadata: { apiLevel: '2.14' },
+        metadataStatus: 'parsed',
+        requirements: { apiLevel: '2.15' },
+        requirementsStatus: 'parsed',
+      }),
+    ).toMatchObject({ apiVersion: '2.15' })
+  })
 })
 
 describe('detectRobotType with files', () => {
@@ -201,6 +220,32 @@ describe('detectRobotType with files', () => {
     await fs.symlink(target, path.join(linkParent, 'protocol.py'))
     const result = await detectRobotType(options([linkParent]))
     expect(result.profile).toBe('ot2')
+  })
+
+  it('ignores def run examples inside strings and nested definitions', async () => {
+    const dir = await makeTempDir()
+    await writeTempFile(
+      'helpers.py',
+      'EXAMPLE = """\ndef run(protocol):\n    pass\n"""\nclass Helper:\n    def run(self):\n        pass\n',
+      dir,
+    )
+    await writeTempFile(
+      'protocol.py',
+      'requirements = {"apiLevel": "2.15"}\ndef run(protocol):\n    pass\n',
+      dir,
+    )
+    const result = await detectRobotType(options([dir]))
+    expect(result.profile).toBe('ot2')
+
+    const fakeOnly = await makeTempDir()
+    await writeTempFile(
+      'helpers.py',
+      'EXAMPLE = """\ndef run(protocol):\n    pass\n"""\n',
+      fakeOnly,
+    )
+    await expect(detectRobotType(options([fakeOnly]))).rejects.toThrow(
+      /プロトコル候補が見つかりません/,
+    )
   })
 
   it('requires --robot-type when no candidate or multiple candidates exist', async () => {

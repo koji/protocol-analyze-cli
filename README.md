@@ -9,7 +9,7 @@ A TypeScript CLI that analyzes Opentrons Python and JSON protocols with pinned F
 
 ## Requirements
 
-- Node.js 20 or later
+- Node.js 22.12 or later
 - `uv` on `PATH`, or its executable specified with `PROTOCOL_ANALYZE_UV_PATH`
 
 ## Build

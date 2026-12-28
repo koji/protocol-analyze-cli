@@ -36,7 +36,7 @@ export function validateAnalyzerOptions(options: CliOptions): void {
 }
 
 export function buildAnalyzerArgs(options: CliOptions, tempOutputs: TempOutputs): string[] {
-  const args: string[] = ['-m', 'opentrons.cli', 'analyze', ...options.inputs]
+  const args: string[] = ['-m', 'opentrons.cli', 'analyze']
 
   if (options.check) args.push('--check')
   if (options.rtpValues != null) args.push('--rtp-values', options.rtpValues)
@@ -52,6 +52,7 @@ export function buildAnalyzerArgs(options: CliOptions, tempOutputs: TempOutputs)
   const humanTarget = tempOutputs.humanStdout ? tempOutputs.humanPath : options.humanJsonOutput
   if (humanTarget != null) args.push('--human-json-output', humanTarget)
 
+  args.push('--', ...options.inputs)
   return args
 }
 
@@ -60,9 +61,18 @@ function exitCodeForSignal(signal: NodeJS.Signals): number {
   return 128 + (signals[signal] ?? 0)
 }
 
-function spawnAndPipeToStderr(python: string, args: string[], io: AnalyzerIO): Promise<number> {
+export function analyzerStdio(inheritStdin: boolean): ['inherit' | 'ignore', 'pipe', 'pipe'] {
+  return [inheritStdin ? 'inherit' : 'ignore', 'pipe', 'pipe']
+}
+
+function spawnAndPipeToStderr(
+  python: string,
+  args: string[],
+  io: AnalyzerIO,
+  inheritStdin: boolean,
+): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(python, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(python, args, { stdio: analyzerStdio(inheritStdin) })
     let settled = false
     let receivedSignal: NodeJS.Signals | null = null
 
@@ -140,7 +150,7 @@ export async function runAnalyzer(
   try {
     const args = buildAnalyzerArgs(options, tempOutputs)
     logger.debug(`exec: ${python} ${args.join(' ')}`)
-    const code = await spawnAndPipeToStderr(python, args, io)
+    const code = await spawnAndPipeToStderr(python, args, io, options.leaksDebug === true)
     const copiedJson = tempOutputs.jsonStdout ? await copyIfExists(tempOutputs.jsonPath, io) : false
     const copiedHuman = tempOutputs.humanStdout
       ? await copyIfExists(tempOutputs.humanPath, io)

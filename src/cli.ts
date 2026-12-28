@@ -13,7 +13,12 @@ import {
   getProfileStatus,
   validatePythonExecutable,
 } from './provision.js'
-import type { CommandRunner, EnsureAnalyzerOptions, ProfileStatusOptions } from './provision.js'
+import type {
+  CleanCacheOptions,
+  CommandRunner,
+  EnsureAnalyzerOptions,
+  ProfileStatusOptions,
+} from './provision.js'
 import { runAnalyzer, validateAnalyzerOptions } from './runAnalyzer.js'
 import type { CliOptions, RobotProfile } from './types.js'
 
@@ -116,7 +121,7 @@ function profileStatusOptions(deps: CliDeps): ProfileStatusOptions {
   }
 }
 
-function cleanCacheOptions(deps: CliDeps): { cacheRoot?: string } {
+function cleanCacheOptions(deps: CliDeps): CleanCacheOptions {
   return deps.cacheRoot !== undefined ? { cacheRoot: deps.cacheRoot } : {}
 }
 
@@ -190,6 +195,11 @@ async function handleEnvCommand(
   deps: CliDeps,
 ): Promise<number> {
   const subcommand = positionals[0]
+  if (positionals.length > 1) {
+    throw new Error(
+      `env ${subcommand ?? ''} に追加の引数は指定できません。プロファイルは --profile で指定してください`,
+    )
+  }
   if (subcommand === 'setup') {
     for (const spec of [ANALYZERS.flex, ANALYZERS.ot2]) {
       const python = await ensureAnalyzer(spec, provisionOptions(deps, log))
@@ -241,7 +251,10 @@ async function handleEnvCommand(
         rl.close()
       }
     }
-    const removed = await cleanCache(target, cleanCacheOptions(deps))
+    const removed = await cleanCache(target, {
+      ...cleanCacheOptions(deps),
+      logger: log,
+    })
     if (removed.length === 0) {
       process.stdout.write('削除するキャッシュはありません\n')
     } else {
@@ -268,11 +281,13 @@ function readPackageVersion(): string {
 
 export async function runCli(argv: string[], logger?: Logger, deps: CliDeps = {}): Promise<number> {
   const rawArgs = [...argv]
-  if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
+  const terminatorIndex = rawArgs.indexOf('--')
+  const optionArgs = terminatorIndex === -1 ? rawArgs : rawArgs.slice(0, terminatorIndex)
+  if (optionArgs.includes('--help') || optionArgs.includes('-h')) {
     process.stdout.write(HELP_TEXT)
     return 0
   }
-  if (rawArgs.includes('--version')) {
+  if (optionArgs.includes('--version')) {
     process.stdout.write(`${readPackageVersion()}\n`)
     return 0
   }

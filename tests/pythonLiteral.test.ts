@@ -174,6 +174,14 @@ def run(protocol):
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined()
   })
 
+  it('ignores assignments in one-line compound suites after semicolons', () => {
+    const info = extractPythonStaticInfo(
+      'requirements = {"apiLevel": "2.15"}\n' +
+        'if False: pass; requirements = {"robotType": "Flex", "apiLevel": "2.16"}\n',
+    )
+    expect(info.requirements).toEqual({ apiLevel: '2.15' })
+  })
+
   it('parses an assignment followed by an inline comment and another statement on the same line', () => {
     const info = extractPythonStaticInfo(
       'metadata = {"x": 1} # comment\nrequirements = {"apiLevel": "2.15"}; requirements = {"apiLevel": "2.16"}',

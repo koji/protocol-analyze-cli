@@ -1,5 +1,6 @@
 import { constants as fsConstants } from 'node:fs'
 import fs from 'node:fs/promises'
+import crypto from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
@@ -112,17 +113,25 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function newLockToken(): string {
+  return crypto.randomBytes(8).toString('hex')
+}
+
 interface LockInfo {
   pid: number | null
+  token: string | null
   mtimeMs: number
 }
 
 async function readLockInfo(lockPath: string): Promise<LockInfo | null> {
   try {
     const [raw, stat] = await Promise.all([fs.readFile(lockPath, 'utf8'), fs.stat(lockPath)])
-    const pid = Number.parseInt(raw.trim(), 10)
+    const lines = raw.split('\n')
+    const pid = Number.parseInt((lines[0] ?? '').trim(), 10)
+    const token = (lines[1] ?? '').trim()
     return {
       pid: Number.isInteger(pid) && pid > 0 ? pid : null,
+      token: token.length > 0 ? token : null,
       mtimeMs: stat.mtimeMs,
     }
   } catch {
@@ -139,27 +148,83 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-async function reclaimStaleLock(lockPath: string, observed: LockInfo): Promise<boolean> {
-  const stalePath = `${lockPath}.stale-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+function isStaleLock(info: LockInfo, now: number, emptyLockStaleMs: number): boolean {
+  if (info.pid !== null) return !isProcessAlive(info.pid)
+  return now - info.mtimeMs > emptyLockStaleMs
+}
+
+function sameLockFile(a: LockInfo, b: LockInfo): boolean {
+  return a.pid === b.pid && a.token === b.token && a.mtimeMs === b.mtimeMs
+}
+
+async function tryCreateLockFile(filePath: string, token: string): Promise<boolean> {
   try {
-    await fs.rename(lockPath, stalePath)
+    const handle = await fs.open(filePath, 'wx')
+    try {
+      await handle.writeFile(`${process.pid}\n${token}\n`)
+    } finally {
+      await handle.close()
+    }
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+    throw error
+  }
+}
+
+async function removeLockFileIfOwner(filePath: string, token: string): Promise<void> {
+  const info = await readLockInfo(filePath)
+  if (info === null || info.token !== token) return
+  await fs.rm(filePath, { force: true })
+}
+
+async function removeObservedFile(filePath: string, observed: LockInfo): Promise<boolean> {
+  const movedPath = `${filePath}.stale-${process.pid}-${Date.now()}-${newLockToken()}`
+  try {
+    await fs.rename(filePath, movedPath)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
     throw error
   }
   try {
-    const current = await readLockInfo(stalePath)
-    if (current === null) return true
-    const stillStale = current.pid === observed.pid && current.mtimeMs === observed.mtimeMs
-    if (stillStale) return true
+    const moved = await readLockInfo(movedPath)
+    if (moved !== null && sameLockFile(moved, observed)) return true
     try {
-      await fs.link(stalePath, lockPath)
+      await fs.link(movedPath, filePath)
     } catch {
-      // Another process already holds a fresh lock; leave it in place.
+      // Another process already replaced the file; keep theirs.
     }
     return false
   } finally {
-    await fs.rm(stalePath, { force: true })
+    await fs.rm(movedPath, { force: true })
+  }
+}
+
+async function tryReclaimStaleLock(
+  lockPath: string,
+  observed: LockInfo,
+  emptyLockStaleMs: number,
+): Promise<boolean> {
+  const claimPath = `${lockPath}.reclaim`
+  const claimToken = newLockToken()
+  if (!(await tryCreateLockFile(claimPath, claimToken))) {
+    const claim = await readLockInfo(claimPath)
+    if (claim !== null && isStaleLock(claim, Date.now(), emptyLockStaleMs)) {
+      await removeObservedFile(claimPath, claim)
+    }
+    return false
+  }
+  try {
+    const claim = await readLockInfo(claimPath)
+    if (claim === null || claim.token !== claimToken) return false
+    const current = await readLockInfo(lockPath)
+    if (current === null) return true
+    if (!sameLockFile(current, observed)) return false
+    if (!isStaleLock(current, Date.now(), emptyLockStaleMs)) return false
+    await fs.rm(lockPath, { force: true })
+    return true
+  } finally {
+    await removeLockFileIfOwner(claimPath, claimToken)
   }
 }
 
@@ -177,29 +242,9 @@ export async function acquireLock(
   await fs.mkdir(path.dirname(lockPath), { recursive: true })
   const deadline = Date.now() + options.timeoutMs
   const emptyLockStaleMs = options.emptyLockStaleMs ?? DEFAULT_EMPTY_LOCK_STALE_MS
+  const token = newLockToken()
   let notified = false
-  while (true) {
-    try {
-      const handle = await fs.open(lockPath, 'wx')
-      try {
-        await handle.writeFile(`${process.pid}\n`)
-      } finally {
-        await handle.close()
-      }
-      return async () => {
-        await fs.rm(lockPath, { force: true })
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    }
-
-    const owner = await readLockInfo(lockPath)
-    if (owner === null) continue
-    const staleByPid = owner.pid !== null && !isProcessAlive(owner.pid)
-    const staleByAge = owner.pid === null && Date.now() - owner.mtimeMs > emptyLockStaleMs
-    if ((staleByPid || staleByAge) && (await reclaimStaleLock(lockPath, owner))) {
-      continue
-    }
+  const wait = async (): Promise<void> => {
     if (Date.now() >= deadline) {
       throw new Error(
         `環境構築のロックを取得できませんでした (${lockPath})。別のプロセスが構築中の可能性があります。`,
@@ -210,6 +255,21 @@ export async function acquireLock(
       options.onWait?.()
     }
     await sleep(options.retryMs)
+  }
+
+  while (true) {
+    if (await tryCreateLockFile(lockPath, token)) {
+      return async () => {
+        await removeLockFileIfOwner(lockPath, token)
+      }
+    }
+    const owner = await readLockInfo(lockPath)
+    if (owner !== null && isStaleLock(owner, Date.now(), emptyLockStaleMs)) {
+      if (await tryReclaimStaleLock(lockPath, owner, emptyLockStaleMs)) {
+        continue
+      }
+    }
+    await wait()
   }
 }
 
@@ -285,7 +345,7 @@ export async function ensureAnalyzer(
   const dirName = profileDirName(spec)
   const analyzersDir = path.join(base, 'analyzers')
   const finalDir = path.join(analyzersDir, dirName)
-  const lockPath = path.join(base, 'locks', `${dirName}.lock`)
+  const lockPath = path.join(base, 'locks', `${spec.profile}.lock`)
 
   const release = await acquireLock(lockPath, {
     timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
@@ -310,13 +370,13 @@ export async function ensureAnalyzer(
         `(${spec.packageName}==${spec.version}, Python ${spec.python})`,
     )
     await fs.mkdir(analyzersDir, { recursive: true })
-    const tmpPrefix = `.tmp-${dirName}-`
+    const tmpPrefix = `.tmp-${spec.profile}-`
     for (const entry of await fs.readdir(analyzersDir)) {
       if (entry.startsWith(tmpPrefix)) {
         await fs.rm(path.join(analyzersDir, entry), { recursive: true, force: true })
       }
     }
-    const tmpDir = await fs.mkdtemp(path.join(analyzersDir, tmpPrefix))
+    const tmpDir = await fs.mkdtemp(path.join(analyzersDir, `.tmp-${dirName}-`))
     try {
       const venvDir = path.join(tmpDir, '.venv')
       const python = pythonBinary(venvDir)
@@ -424,50 +484,94 @@ export async function getProfileStatus(
   }
 }
 
+export interface CleanCacheOptions {
+  cacheRoot?: string
+  logger?: Logger
+  lockTimeoutMs?: number
+  lockRetryMs?: number
+}
+
+const ALL_PROFILES: readonly RobotProfile[] = ['flex', 'ot2']
+
+function lockPathForProfile(base: string, profile: RobotProfile): string {
+  return path.join(base, 'locks', `${profile}.lock`)
+}
+
 export async function cleanCache(
   target: RobotProfile | 'all',
-  options: { cacheRoot?: string } = {},
+  options: CleanCacheOptions = {},
 ): Promise<string[]> {
   const base = options.cacheRoot ?? cacheRoot()
+  const log = options.logger ?? defaultLogger
+  const profiles = target === 'all' ? ALL_PROFILES : [target]
+  const releases: Array<() => Promise<void>> = []
   const removed: string[] = []
-  if (target === 'all') {
-    if (await fileExists(base)) {
-      await fs.rm(base, { recursive: true, force: true })
-      removed.push(base)
+  try {
+    for (const profile of profiles) {
+      const release = await acquireLock(lockPathForProfile(base, profile), {
+        timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
+        retryMs: options.lockRetryMs ?? DEFAULT_LOCK_RETRY_MS,
+        onWait: () => {
+          log.info(`[protocol-analyze] ${profile} 用 analyzer の処理完了を待っています`)
+        },
+      })
+      releases.push(release)
     }
+
+    const activeLocks = new Set(profiles.map((profile) => lockPathForProfile(base, profile)))
+    const analyzersDir = path.join(base, 'analyzers')
+    try {
+      for (const entry of await fs.readdir(analyzersDir)) {
+        const matches =
+          target === 'all' || entry.startsWith(`${target}-`) || entry.startsWith(`.tmp-${target}-`)
+        if (!matches) continue
+        const candidate = path.join(analyzersDir, entry)
+        await fs.rm(candidate, { recursive: true, force: true })
+        removed.push(candidate)
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    if (target === 'all') {
+      try {
+        await fs.rmdir(analyzersDir)
+      } catch {
+        // Keep the directory if it is already gone or not empty.
+      }
+    }
+
+    const locksDir = path.join(base, 'locks')
+    try {
+      for (const entry of await fs.readdir(locksDir)) {
+        const candidate = path.join(locksDir, entry)
+        if (activeLocks.has(candidate)) continue
+        if (
+          target !== 'all' &&
+          !entry.startsWith(`${target}-`) &&
+          entry !== `${target}.lock.reclaim`
+        ) {
+          continue
+        }
+        await fs.rm(candidate, { recursive: true, force: true })
+        removed.push(candidate)
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+
+    removed.sort()
     return removed
-  }
-
-  const candidates: string[] = []
-  const analyzersDir = path.join(base, 'analyzers')
-  const locksDir = path.join(base, 'locks')
-  try {
-    for (const entry of await fs.readdir(analyzersDir)) {
-      if (entry.startsWith(`${target}-`) || entry.startsWith(`.tmp-${target}-`)) {
-        candidates.push(path.join(analyzersDir, entry))
-      }
+  } finally {
+    for (const release of [...releases].reverse()) {
+      await release()
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
-  try {
-    for (const entry of await fs.readdir(locksDir)) {
-      if (entry.startsWith(`${target}-`)) {
-        candidates.push(path.join(locksDir, entry))
-      }
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
-
-  candidates.sort()
-  for (const candidate of candidates) {
-    if (await fileExists(candidate)) {
-      await fs.rm(candidate, { recursive: true, force: true })
-      removed.push(candidate)
+    try {
+      await fs.rmdir(path.join(base, 'locks'))
+      await fs.rmdir(base)
+    } catch {
+      // The cache root is absent or another process started using it again.
     }
   }
-  return removed
 }
 
 export async function validatePythonExecutable(pythonPath: string): Promise<void> {

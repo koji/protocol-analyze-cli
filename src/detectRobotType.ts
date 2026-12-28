@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { CliOptions, DetectionResult, RobotProfile, RobotType } from './types.js'
-import { extractPythonStaticInfo } from './pythonLiteral.js'
+import { extractPythonStaticInfo, hasTopLevelRunFunction } from './pythonLiteral.js'
 import type { PythonStaticInfo } from './pythonLiteral.js'
 
 export function parseRobotTypeOverride(value: string | undefined): RobotProfile | undefined {
@@ -79,8 +79,9 @@ export function detectFromPython(info: PythonStaticInfo): DetectionResult {
     )
   }
   const requirements = info.requirements ?? {}
+  const metadata = info.metadata ?? {}
   const robotType = robotTypeFromPython(requirements)
-  const rawApiLevel = requirements['apiLevel']
+  const rawApiLevel = requirements['apiLevel'] ?? metadata['apiLevel']
   const apiVersion = typeof rawApiLevel === 'string' ? rawApiLevel : null
   validateApiVersion(robotType, apiVersion)
   const profile: RobotProfile = robotType === 'OT-2 Standard' ? 'ot2' : 'flex'
@@ -141,7 +142,7 @@ async function classifyFile(filePath: string): Promise<Candidate | null> {
   const ext = path.extname(filePath).toLowerCase()
   if (ext === '.py') {
     const source = await fs.readFile(filePath, 'utf8')
-    if (/^[ \t]*def[ \t]+run[ \t]*\(/m.test(source)) {
+    if (hasTopLevelRunFunction(source)) {
       return { kind: 'python', filePath, source }
     }
     return null

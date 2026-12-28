@@ -422,6 +422,23 @@ function skipAnnotation(source: string, start: number): number {
   return -1
 }
 
+const COMPOUND_KEYWORDS = new Set([
+  'if',
+  'elif',
+  'else',
+  'for',
+  'while',
+  'try',
+  'except',
+  'finally',
+  'with',
+  'def',
+  'class',
+  'match',
+  'case',
+  'async',
+])
+
 function findAssignmentSites(source: string): AssignmentSite[] {
   const sites: AssignmentSite[] = []
   let i = 0
@@ -429,6 +446,8 @@ function findAssignmentSites(source: string): AssignmentSite[] {
   let statementStart = true
   let atLineStart = true
   let indent = 0
+  let lineCompoundHeader = false
+  let inInlineSuite = false
   while (i < source.length) {
     const ch = source.charAt(i)
     if (ch === '#') {
@@ -462,6 +481,8 @@ function findAssignmentSites(source: string): AssignmentSite[] {
         statementStart = true
         atLineStart = true
         indent = 0
+        lineCompoundHeader = false
+        inInlineSuite = false
       } else {
         statementStart = false
         atLineStart = false
@@ -477,9 +498,15 @@ function findAssignmentSites(source: string): AssignmentSite[] {
       i++
       continue
     }
+    if (ch === ':' && depth === 0 && lineCompoundHeader) {
+      inInlineSuite = true
+      i++
+      atLineStart = false
+      continue
+    }
     if (ch === ';') {
       i++
-      if (depth === 0) statementStart = true
+      if (depth === 0 && !inInlineSuite && !lineCompoundHeader) statementStart = true
       atLineStart = false
       continue
     }
@@ -487,6 +514,7 @@ function findAssignmentSites(source: string): AssignmentSite[] {
       const start = i
       while (i < source.length && isIdentifierPart(source.charAt(i))) i++
       const ident = source.slice(start, i)
+      if (atLineStart && COMPOUND_KEYWORDS.has(ident)) lineCompoundHeader = true
       if (ident === 'metadata' || ident === 'requirements') {
         let j = i
         while (j < source.length && (source.charAt(j) === ' ' || source.charAt(j) === '\t')) j++
@@ -527,6 +555,76 @@ function parseLiteralAt(
     if (error instanceof ParseError) return { ok: false }
     throw error
   }
+}
+
+export function hasTopLevelRunFunction(source: string): boolean {
+  let i = 0
+  let depth = 0
+  let atLineStart = true
+  let indent = 0
+  while (i < source.length) {
+    const ch = source.charAt(i)
+    if (ch === '#') {
+      i++
+      while (i < source.length && source.charAt(i) !== '\n') i++
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      i = skipString(source, i)
+      atLineStart = false
+      continue
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth++
+      i++
+      atLineStart = false
+      continue
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth > 0) depth--
+      i++
+      atLineStart = false
+      continue
+    }
+    if (ch === '\n') {
+      i++
+      if (depth === 0) {
+        atLineStart = true
+        indent = 0
+      } else {
+        atLineStart = false
+      }
+      continue
+    }
+    if (ch === '\r') {
+      i++
+      continue
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\f' || ch === '\v') {
+      if (atLineStart) indent++
+      i++
+      continue
+    }
+    if (depth === 0 && atLineStart && indent === 0 && isIdentifierStart(ch)) {
+      const start = i
+      while (i < source.length && isIdentifierPart(source.charAt(i))) i++
+      const word = source.slice(start, i)
+      if (word === 'def') {
+        let j = i
+        while (j < source.length && (source.charAt(j) === ' ' || source.charAt(j) === '\t')) j++
+        if (source.startsWith('run', j) && !isIdentifierPart(source.charAt(j + 3))) {
+          let k = j + 3
+          while (k < source.length && (source.charAt(k) === ' ' || source.charAt(k) === '\t')) k++
+          if (source.charAt(k) === '(') return true
+        }
+      }
+      atLineStart = false
+      continue
+    }
+    atLineStart = false
+    i++
+  }
+  return false
 }
 
 export function extractPythonStaticInfo(source: string): PythonStaticInfo {
