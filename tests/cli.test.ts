@@ -270,6 +270,40 @@ process.exit(0)
     expect(output.stderr()).toContain('flex protocol output')
   })
 
+  it('resolves relative python override paths before launching', async () => {
+    const dir = await makeTempDir()
+    const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
+    const shim = await createShim(
+      dir,
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+fs.writeFileSync(
+  args[args.indexOf('--json-output') + 1],
+  JSON.stringify({ result: { errors: [] } }),
+)
+process.exit(0)
+`,
+    )
+    const relativeShim = path.relative(process.cwd(), shim)
+    captureOutput().mock()
+    let observedPython: string | undefined
+
+    const code = await runCli(
+      [protocol, '--robot-type', 'flex', '--flex-python', relativeShim, '--json-output', '-'],
+      createLogger({ write: () => {} }),
+      {
+        launchAnalyzer: (python) => {
+          observedPython = python
+          return { command: process.execPath, argsPrefix: [shim] }
+        },
+      },
+    )
+
+    expect(code).toBe(0)
+    expect(observedPython).toBe(path.resolve(shim))
+  })
+
   it('analyzes an OT-2 python protocol and logs selection in verbose mode', async () => {
     const dir = await makeTempDir()
     const protocol = await writeFile(dir, 'protocol.py', ot2Protocol)

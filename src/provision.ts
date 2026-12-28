@@ -648,6 +648,8 @@ export interface ProfileStatusOptions {
   cacheRoot?: string
   runCommand?: CommandRunner
   env?: NodeJS.ProcessEnv
+  lockTimeoutMs?: number
+  lockRetryMs?: number
 }
 
 export async function getProfileStatus(
@@ -655,48 +657,62 @@ export async function getProfileStatus(
   options: ProfileStatusOptions = {},
 ): Promise<ProfileStatus> {
   const base = options.cacheRoot ?? cacheRoot()
-  const dir = path.join(base, 'analyzers', profileDirName(spec))
-  const pythonPath = pythonBinary(path.join(dir, '.venv'))
-  const marker = await readReadyMarker(dir)
-  const ready = marker != null && readyMarkerMatches(marker, spec) && (await fileExists(pythonPath))
-  if (!ready) {
-    return {
-      profile: spec.profile,
-      dir,
-      ready: false,
-      pythonPath: null,
-      version: null,
-      error:
-        marker == null
-          ? '.ready.json がありません'
-          : '環境が不完全です (.ready.json と Python が一致しません)',
-    }
-  }
-  const runner = options.runCommand ?? runCommand
+  const release = await acquireProfileLock(
+    spec,
+    {
+      ...(options.lockTimeoutMs !== undefined ? { lockTimeoutMs: options.lockTimeoutMs } : {}),
+      ...(options.lockRetryMs !== undefined ? { lockRetryMs: options.lockRetryMs } : {}),
+    },
+    defaultLogger,
+    base,
+  )
   try {
-    const result = await runner(
-      pythonPath,
-      ['-c', 'import opentrons; print(opentrons.__version__)'],
-      options.env !== undefined ? { env: options.env } : {},
-    )
-    return {
-      profile: spec.profile,
-      dir,
-      ready: true,
-      pythonPath,
-      version: result.stdout.trim(),
-      error: null,
+    const dir = path.join(base, 'analyzers', profileDirName(spec))
+    const pythonPath = pythonBinary(path.join(dir, '.venv'))
+    const marker = await readReadyMarker(dir)
+    const ready =
+      marker != null && readyMarkerMatches(marker, spec) && (await fileExists(pythonPath))
+    if (!ready) {
+      return {
+        profile: spec.profile,
+        dir,
+        ready: false,
+        pythonPath: null,
+        version: null,
+        error:
+          marker == null
+            ? '.ready.json がありません'
+            : '環境が不完全です (.ready.json と Python が一致しません)',
+      }
     }
-  } catch (error) {
-    if (error instanceof CommandCancelledError) throw error
-    return {
-      profile: spec.profile,
-      dir,
-      ready: true,
-      pythonPath,
-      version: null,
-      error: error instanceof Error ? error.message : String(error),
+    const runner = options.runCommand ?? runCommand
+    try {
+      const result = await runner(
+        pythonPath,
+        ['-c', 'import opentrons; print(opentrons.__version__)'],
+        options.env !== undefined ? { env: options.env } : {},
+      )
+      return {
+        profile: spec.profile,
+        dir,
+        ready: true,
+        pythonPath,
+        version: result.stdout.trim(),
+        error: null,
+      }
+    } catch (error) {
+      if (error instanceof CommandCancelledError) throw error
+      return {
+        profile: spec.profile,
+        dir,
+        ready: true,
+        pythonPath,
+        version: null,
+        error: error instanceof Error ? error.message : String(error),
+      }
     }
+  } finally {
+    await release()
   }
 }
 
@@ -826,11 +842,13 @@ export async function cleanCache(
   }
 }
 
-export async function validatePythonExecutable(pythonPath: string): Promise<void> {
+export async function validatePythonExecutable(pythonPath: string): Promise<string> {
+  const resolvedPath = path.resolve(pythonPath)
   try {
-    const stat = await fs.stat(pythonPath)
+    const stat = await fs.stat(resolvedPath)
     if (!stat.isFile()) throw new Error('not a file')
-    await fs.access(pythonPath, fsConstants.X_OK)
+    await fs.access(resolvedPath, fsConstants.X_OK)
+    return resolvedPath
   } catch {
     throw new Error(`指定された Python 実行ファイルが見つからないか実行できません: ${pythonPath}`)
   }

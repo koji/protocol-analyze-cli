@@ -251,13 +251,16 @@ async function handleAnalyze(
 
   log.debug(`robotType=${robotTypeForProfile(profile)} profile=${profile}`)
 
+  const flexPython =
+    options.flexPython !== undefined
+      ? await validatePythonExecutable(options.flexPython)
+      : undefined
+  const ot2Python =
+    options.ot2Python !== undefined ? await validatePythonExecutable(options.ot2Python) : undefined
   const overrideEntries = [
-    { flag: '--flex-python', profile: 'flex', python: options.flexPython },
-    { flag: '--ot2-python', profile: 'ot2', python: options.ot2Python },
+    { flag: '--flex-python', profile: 'flex', python: flexPython },
+    { flag: '--ot2-python', profile: 'ot2', python: ot2Python },
   ] as const
-  for (const entry of overrideEntries) {
-    if (entry.python !== undefined) await validatePythonExecutable(entry.python)
-  }
   const unusedOverride = overrideEntries.find(
     (entry) => entry.python !== undefined && entry.profile !== profile,
   )

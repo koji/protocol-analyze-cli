@@ -701,6 +701,51 @@ describe('getProfileStatus', () => {
     expect(status.ready).toBe(false)
     expect(status.error).toContain('不完全')
   })
+
+  it('holds the profile lock during the probe so cleanup waits', async () => {
+    const cache = await makeTempDir()
+    const envDir = path.join(cache, 'analyzers', profileDirName(ot2))
+    await createReadySelector(cache, ot2)
+    let startedResolve = () => {}
+    const started = new Promise<void>((resolve) => {
+      startedResolve = resolve
+    })
+    let probeResolve = () => {}
+    const probeGate = new Promise<void>((resolve) => {
+      probeResolve = resolve
+    })
+
+    const statusPromise = getProfileStatus(ot2, {
+      cacheRoot: cache,
+      runCommand: async () => {
+        startedResolve()
+        await probeGate
+        return { stdout: '9.0.0\n', stderr: '' }
+      },
+    })
+    await started
+
+    let cleaned = false
+    const cleanPromise = cleanCache('ot2', {
+      cacheRoot: cache,
+      lockTimeoutMs: 2000,
+      lockRetryMs: 5,
+      logger: createLogger({ write: () => {} }),
+    }).then((removed) => {
+      cleaned = true
+      return removed
+    })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(cleaned).toBe(false)
+    expect(await exists(envDir)).toBe(true)
+
+    probeResolve()
+    const status = await statusPromise
+    expect(status).toMatchObject({ ready: true, version: '9.0.0' })
+    const removed = await cleanPromise
+    expect(removed).toContain(envDir)
+    expect(await exists(envDir)).toBe(false)
+  })
 })
 
 describe('cleanCache', () => {
@@ -800,7 +845,9 @@ describe('validatePythonExecutable', () => {
     const dir = await makeTempDir()
     const executable = path.join(dir, 'python')
     await writeExecutable(executable)
-    await expect(validatePythonExecutable(executable)).resolves.toBeUndefined()
+    await expect(validatePythonExecutable(executable)).resolves.toBe(path.resolve(executable))
+    const relative = path.relative(process.cwd(), executable)
+    await expect(validatePythonExecutable(relative)).resolves.toBe(path.resolve(executable))
     await expect(validatePythonExecutable(path.join(dir, 'missing'))).rejects.toThrow(
       /見つからないか実行できません/,
     )
@@ -814,6 +861,19 @@ describe('validatePythonExecutable', () => {
     await fs.chmod(plain, 0o644)
     await expect(validatePythonExecutable(plain)).rejects.toThrow(/見つからないか実行できません/)
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'returns the absolute symlink path without resolving its target',
+    async () => {
+      const dir = await makeTempDir()
+      const target = path.join(dir, 'python-target')
+      await writeExecutable(target)
+      const link = path.join(dir, 'python-link')
+      await fs.symlink(target, link)
+      const relativeLink = path.relative(process.cwd(), link)
+      await expect(validatePythonExecutable(relativeLink)).resolves.toBe(path.resolve(link))
+    },
+  )
 })
 
 describe('runCommand', () => {
