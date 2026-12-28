@@ -9,6 +9,7 @@ import {
   acquireLock,
   cacheRoot,
   cleanCache,
+  CommandCancelledError,
   ensureAnalyzer,
   findUv,
   getProfileStatus,
@@ -834,4 +835,98 @@ describe('runCommand', () => {
       /コマンドを実行できません/,
     )
   })
+
+  it('forwards SIGTERM to the child, waits for it, and rejects', async () => {
+    const dir = await makeTempDir()
+    const started = path.join(dir, 'started')
+    const exited = path.join(dir, 'exited')
+    const script = `
+const fs = require('node:fs')
+fs.writeFileSync(${JSON.stringify(started)}, '1')
+process.on('SIGTERM', () => {
+  setTimeout(() => {
+    fs.writeFileSync(${JSON.stringify(exited)}, '1')
+    process.exit(0)
+  }, 40)
+})
+setInterval(() => {}, 1000)
+`
+    const previous = process.listeners('SIGTERM')
+    for (const listener of previous) process.off('SIGTERM', listener)
+    try {
+      const pending = runCommand(process.execPath, ['-e', script])
+      const settled = pending.then(
+        () => null,
+        (error: unknown) => error,
+      )
+      const deadline = Date.now() + 2000
+      while (!(await exists(started)) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      expect(await exists(started)).toBe(true)
+
+      process.emit('SIGTERM', 'SIGTERM')
+      const error = await settled
+      expect(error).toBeInstanceOf(CommandCancelledError)
+      expect((error as CommandCancelledError).signal).toBe('SIGTERM')
+      expect((error as CommandCancelledError).exitCode).toBe(143)
+      expect(await exists(exited)).toBe(true)
+    } finally {
+      for (const listener of previous) process.on('SIGTERM', listener)
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'cleans temporary files and releases the lock when SIGTERM arrives during installation',
+    async () => {
+      const dir = await makeTempDir()
+      const cache = path.join(dir, 'cache')
+      const started = path.join(dir, 'pip-started')
+      const exited = path.join(dir, 'pip-exited')
+      const fakeUv = path.join(dir, 'fake-uv')
+      const source = `#!${process.execPath}
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+if (args[0] === 'venv') process.exit(0)
+if (args[0] !== 'pip') process.exit(0)
+fs.writeFileSync(${JSON.stringify(started)}, '1')
+process.on('SIGTERM', () => {
+  setTimeout(() => {
+    fs.writeFileSync(${JSON.stringify(exited)}, '1')
+    process.exit(0)
+  }, 40)
+})
+setInterval(() => {}, 1000)
+`
+      await fs.writeFile(fakeUv, source)
+      await fs.chmod(fakeUv, 0o755)
+      const previous = process.listeners('SIGTERM')
+      for (const listener of previous) process.off('SIGTERM', listener)
+      try {
+        const pending = ensureAnalyzer(ot2, {
+          cacheRoot: cache,
+          uvPath: fakeUv,
+          logger: createLogger({ write: () => {} }),
+        })
+        const settled = pending.then(
+          () => null,
+          (error: unknown) => error,
+        )
+        const deadline = Date.now() + 2000
+        while (!(await exists(started)) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+        expect(await exists(started)).toBe(true)
+
+        process.emit('SIGTERM', 'SIGTERM')
+        const error = await settled
+        expect(error).toBeInstanceOf(CommandCancelledError)
+        expect(await exists(exited)).toBe(true)
+        expect(await fs.readdir(path.join(cache, 'analyzers'))).toEqual([])
+        expect(await exists(profileLockPath(cache))).toBe(false)
+      } finally {
+        for (const listener of previous) process.on('SIGTERM', listener)
+      }
+    },
+  )
 })

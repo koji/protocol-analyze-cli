@@ -10,6 +10,7 @@ import type { Logger } from './logger.js'
 import {
   acquireAnalyzer,
   cleanCache,
+  CommandCancelledError,
   ensureAnalyzer,
   getProfileStatus,
   validatePythonExecutable,
@@ -350,7 +351,7 @@ async function main(): Promise<void> {
     process.exitCode = code
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
-    process.exitCode = 2
+    process.exitCode = error instanceof CommandCancelledError ? error.exitCode : 2
   }
 }
 

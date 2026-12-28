@@ -24,6 +24,19 @@ export type CommandRunner = (
   options?: CommandOptions,
 ) => Promise<CommandResult>
 
+export class CommandCancelledError extends Error {
+  readonly signal: NodeJS.Signals
+  readonly exitCode: number
+
+  constructor(command: string, args: string[], signal: NodeJS.Signals) {
+    super(`コマンドが中断されました (${signal}): ${command} ${args.join(' ')}`)
+    this.name = 'CommandCancelledError'
+    this.signal = signal
+    const signals = os.constants.signals as Record<string, number | undefined>
+    this.exitCode = 128 + (signals[signal] ?? 0)
+  }
+}
+
 export const runCommand: CommandRunner = (command, args, options = {}) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -34,6 +47,21 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
     let stdout = ''
     let stderr = ''
     let settled = false
+    let receivedSignal: NodeJS.Signals | null = null
+    const forwardSignal = (signal: NodeJS.Signals) => {
+      receivedSignal = signal
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill(signal)
+      }
+    }
+    const onSigint = () => forwardSignal('SIGINT')
+    const onSigterm = () => forwardSignal('SIGTERM')
+    process.on('SIGINT', onSigint)
+    process.on('SIGTERM', onSigterm)
+    const cleanup = () => {
+      process.off('SIGINT', onSigint)
+      process.off('SIGTERM', onSigterm)
+    }
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => {
@@ -45,11 +73,17 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
     child.on('error', (error) => {
       if (settled) return
       settled = true
+      cleanup()
       reject(new Error(`コマンドを実行できません: ${command} (${error.message})`))
     })
     child.on('close', (code) => {
       if (settled) return
       settled = true
+      cleanup()
+      if (receivedSignal !== null) {
+        reject(new CommandCancelledError(command, args, receivedSignal))
+        return
+      }
       if (code === 0) {
         resolve({ stdout, stderr })
         return
@@ -97,7 +131,8 @@ export async function findUv(runner: CommandRunner = runCommand): Promise<string
   try {
     await runner(candidate, ['--version'])
     return candidate
-  } catch {
+  } catch (error) {
+    if (error instanceof CommandCancelledError) throw error
     throw new Error(
       'uv が見つかりません。https://docs.astral.sh/uv/ からインストールするか、' +
         'PROTOCOL_ANALYZE_UV_PATH で実行パスを指定してください。',
@@ -635,6 +670,7 @@ export async function getProfileStatus(
       error: null,
     }
   } catch (error) {
+    if (error instanceof CommandCancelledError) throw error
     return {
       profile: spec.profile,
       dir,
