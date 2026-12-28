@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { ANALYZERS } from './analyzers.js'
-import { detectRobotType, parseRobotTypeOverride } from './detectRobotType.js'
 import { createLogger } from './logger.js'
 import type { Logger } from './logger.js'
 import {
@@ -52,6 +51,7 @@ export interface CliDeps {
   cacheRoot?: string
   runCommand?: CommandRunner
   launchAnalyzer?: (python: string) => AnalyzerLaunch
+  promptRobotProfile?: () => Promise<RobotProfile>
 }
 
 const COMMON_OPTIONS = {
@@ -97,7 +97,7 @@ Analyze options:
   --log-output <path>             Forwarded to the Python CLI
   --log-level <level>             Forwarded to the Python CLI
   --leaks, --leaks-debug          Forwarded to the Python CLI
-  --robot-type ot2|flex           Override robotType detection
+  --robot-type ot2|flex           Analyzer profile (prompted when omitted)
   --flex-python <path>            Use the specified Python for flex
   --ot2-python <path>             Use the specified Python for ot2
   --verbose                       Write wrapper diagnostics to stderr
@@ -130,6 +130,82 @@ function cleanCacheOptions(deps: CliDeps): CleanCacheOptions {
   return deps.cacheRoot !== undefined ? { cacheRoot: deps.cacheRoot } : {}
 }
 
+function parseRobotProfile(value: string): RobotProfile {
+  if (value === 'ot2' || value === 'flex') return value
+  throw new Error(`--robot-type は ot2 または flex を指定してください: ${value}`)
+}
+
+function robotTypeForProfile(profile: RobotProfile): string {
+  return profile === 'flex' ? 'OT-3 Standard' : 'OT-2 Standard'
+}
+
+export async function promptRobotProfile(
+  input: NodeJS.ReadableStream = process.stdin,
+  output: NodeJS.WritableStream = process.stderr,
+): Promise<RobotProfile> {
+  output.write(
+    'robotType を選択してください\n' + '  1: ot2 (OT-2 Standard)\n' + '  2: flex (OT-3 Standard)\n',
+  )
+  const rl = createInterface({ input, output })
+  try {
+    while (true) {
+      const answer = await new Promise<string | null>((resolve) => {
+        let settled = false
+        const onClose = () => {
+          if (settled) return
+          settled = true
+          resolve(null)
+        }
+        rl.once('close', onClose)
+        rl.question('選択> ').then(
+          (value) => {
+            if (settled) return
+            settled = true
+            rl.off('close', onClose)
+            resolve(value)
+          },
+          () => {
+            if (settled) return
+            settled = true
+            resolve(null)
+          },
+        )
+      })
+      if (answer === null) {
+        throw new Error(
+          'robotType の選択が中断されました。--robot-type ot2|flex を指定してください',
+        )
+      }
+      const normalized = answer.trim().toLowerCase()
+      if (normalized === '1' || normalized === 'ot2' || normalized === 'ot-2') return 'ot2'
+      if (
+        normalized === '2' ||
+        normalized === 'flex' ||
+        normalized === 'ot-3' ||
+        normalized === 'ot3'
+      ) {
+        return 'flex'
+      }
+      output.write('1 (ot2) または 2 (flex) を入力してください\n')
+    }
+  } finally {
+    rl.close()
+  }
+}
+
+async function validateInputPaths(inputs: string[]): Promise<void> {
+  for (const input of inputs) {
+    try {
+      await fs.promises.stat(input)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error(`入力パスが見つかりません: ${input}`)
+      }
+      throw error
+    }
+  }
+}
+
 async function handleAnalyze(
   positionals: string[],
   values: AnalyzeValues,
@@ -139,7 +215,8 @@ async function handleAnalyze(
   if (positionals.length === 0) {
     throw new Error('解析するプロトコルファイルを指定してください')
   }
-  const robotTypeOverride = parseRobotTypeOverride(values['robot-type'])
+  const profileFromFlag =
+    values['robot-type'] !== undefined ? parseRobotProfile(values['robot-type']) : undefined
   const options: CliOptions = {
     inputs: positionals,
     check: values.check,
@@ -154,20 +231,25 @@ async function handleAnalyze(
     ...(values['rtp-files'] !== undefined ? { rtpFiles: values['rtp-files'] } : {}),
     ...(values['log-output'] !== undefined ? { logOutput: values['log-output'] } : {}),
     ...(values['log-level'] !== undefined ? { logLevel: values['log-level'] } : {}),
-    ...(robotTypeOverride !== undefined ? { robotTypeOverride } : {}),
     ...(values['flex-python'] !== undefined ? { flexPython: values['flex-python'] } : {}),
     ...(values['ot2-python'] !== undefined ? { ot2Python: values['ot2-python'] } : {}),
   }
 
   validateAnalyzerOptions(options)
+  await validateInputPaths(positionals)
 
-  const detection = await detectRobotType(options)
-  log.debug(
-    `robotType=${detection.robotType} profile=${detection.profile}` +
-      (detection.apiVersion != null ? ` apiLevel=${detection.apiVersion}` : '') +
-      (detection.schemaVersion != null ? ` schemaVersion=${detection.schemaVersion}` : '') +
-      (detection.message != null ? ` (${detection.message})` : ''),
-  )
+  let profile: RobotProfile
+  if (profileFromFlag !== undefined) {
+    profile = profileFromFlag
+  } else if (deps.promptRobotProfile !== undefined) {
+    profile = await deps.promptRobotProfile()
+  } else if (process.stdin.isTTY) {
+    profile = await promptRobotProfile(process.stdin, process.stderr)
+  } else {
+    throw new Error('--robot-type ot2|flex を指定してください (非対話環境では選択できません)')
+  }
+
+  log.debug(`robotType=${robotTypeForProfile(profile)} profile=${profile}`)
 
   const overrideEntries = [
     { flag: '--flex-python', profile: 'flex', python: options.flexPython },
@@ -177,18 +259,16 @@ async function handleAnalyze(
     if (entry.python !== undefined) await validatePythonExecutable(entry.python)
   }
   const unusedOverride = overrideEntries.find(
-    (entry) => entry.python !== undefined && entry.profile !== detection.profile,
+    (entry) => entry.python !== undefined && entry.profile !== profile,
   )
   if (unusedOverride !== undefined) {
     log.info(
-      `警告: 検出されたプロファイルは ${detection.profile} のため ${unusedOverride.flag} は使用されません`,
+      `警告: 選択されたプロファイルは ${profile} のため ${unusedOverride.flag} は使用されません`,
     )
   }
 
-  const selectedOverride = overrideEntries.find(
-    (entry) => entry.profile === detection.profile,
-  )?.python
-  const spec = detection.profile === 'flex' ? ANALYZERS.flex : ANALYZERS.ot2
+  const selectedOverride = overrideEntries.find((entry) => entry.profile === profile)?.python
+  const spec = profile === 'flex' ? ANALYZERS.flex : ANALYZERS.ot2
   let python: string
   let lease: AnalyzerLease | undefined
   if (selectedOverride !== undefined) {

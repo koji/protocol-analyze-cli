@@ -1,20 +1,10 @@
 export type RobotProfile = 'flex' | 'ot2'
-export type RobotType = 'OT-2 Standard' | 'OT-3 Standard'
 
 export interface AnalyzerSpec {
   profile: RobotProfile
   python: string
   packageName: 'opentrons'
   version: string
-}
-
-export interface DetectionResult {
-  profile: RobotProfile
-  robotType: RobotType
-  apiVersion: string | null
-  schemaVersion: number | null
-  source: 'override' | 'json' | 'python'
-  message?: string
 }
 
 export interface CliOptions {
@@ -28,7 +18,6 @@ export interface CliOptions {
   logLevel?: string
   leaks: boolean
   leaksDebug: boolean
-  robotTypeOverride?: RobotProfile
   flexPython?: string
   ot2Python?: string
   verbose?: boolean

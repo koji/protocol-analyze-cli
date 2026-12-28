@@ -25,17 +25,20 @@ pnpm build
 
 ```bash
 # プロトコルを解析して analysis JSON を stdout に出す
+protocol-analyze analyze protocol.py --robot-type flex --json-output -
+
+# 端末で --robot-type を省略すると ot2 / flex を対話的に選択できる
 protocol-analyze analyze protocol.py --json-output -
 
 # 出力をファイルに書く / --check で検証する
-protocol-analyze analyze protocol.py --json-output result.json
-protocol-analyze analyze protocol.py --check
+protocol-analyze analyze protocol.py --robot-type ot2 --json-output result.json
+protocol-analyze analyze protocol.py --robot-type ot2 --check
 
-# robotType を自動判定できない場合（複数候補、zip バンドルなど）は明示する
+# zip バンドルなども選択した analyzer で解析する
 protocol-analyze analyze bundle.zip --robot-type flex --json-output -
 
 # 既存の Python 環境を使う
-protocol-analyze analyze protocol.py --flex-python /path/to/python --json-output -
+protocol-analyze analyze protocol.py --robot-type flex --flex-python /path/to/python --json-output -
 ```
 
 ### サブコマンド
@@ -57,11 +60,11 @@ protocol-analyze env clean --profile ot2 --yes
 | `--rtp-values <path>` / `--rtp-files <path>` | Python CLI へそのまま転送 |
 | `--log-output <path>` / `--log-level <level>` | Python CLI へそのまま転送 |
 | `--leaks` / `--leaks-debug` | Python CLI へそのまま転送 |
-| `--robot-type ot2\|flex` | robotType の自動判定を上書き |
+| `--robot-type ot2\|flex` | analyzer のプロファイル。省略時は端末で対話選択し、非対話環境では必須 |
 | `--flex-python <path>` / `--ot2-python <path>` | 指定した Python 実行ファイルを使う |
 | `--verbose` | ラッパー自身の診断ログを stderr に出す |
 
-ラッパー固有のエラー（`uv` 不在、環境構築失敗、robotType 判定不能など）は終了コード `2` で返します。analyzer の終了コードはそのまま返します。
+ラッパー固有のエラー（`uv` 不在、環境構築失敗、非対話環境での `--robot-type` 未指定など）は終了コード `2` で返します。analyzer の終了コードはそのまま返します。
 
 ## 開発
 

@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises'
 import { readdirSync } from 'node:fs'
+import { PassThrough } from 'node:stream'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ANALYZERS } from '../src/analyzers.js'
-import { runCli } from '../src/cli.js'
+import { promptRobotProfile, runCli } from '../src/cli.js'
 import type { CliDeps } from '../src/cli.js'
 import { createLogger } from '../src/logger.js'
 import { profileDirName, pythonBinary } from '../src/provision.js'
@@ -115,6 +116,59 @@ def run(protocol):
     pass
 `
 
+describe('promptRobotProfile', () => {
+  it('accepts numbers and names and reprompts on invalid input', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    let written = ''
+    output.on('data', (chunk: Buffer) => {
+      written += chunk.toString('utf8')
+    })
+    const waitFor = (needle: string) =>
+      new Promise<void>((resolve) => {
+        if (written.includes(needle)) {
+          resolve()
+          return
+        }
+        const onData = () => {
+          if (written.includes(needle)) {
+            output.off('data', onData)
+            resolve()
+          }
+        }
+        output.on('data', onData)
+      })
+
+    const answer = promptRobotProfile(input, output)
+    await waitFor('選択> ')
+    input.write('nope\n')
+    await waitFor('1 (ot2) または 2 (flex) を入力してください')
+    input.write('2\n')
+
+    await expect(answer).resolves.toBe('flex')
+    expect(written).toContain('1: ot2')
+    expect(written).toContain('2: flex')
+  })
+
+  it('accepts profile names case-insensitively', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const answer = promptRobotProfile(input, output)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    input.write('OT-2\n')
+    await expect(answer).resolves.toBe('ot2')
+  })
+
+  it('fails when stdin closes before an answer', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    output.resume()
+    const answer = promptRobotProfile(input, output)
+    input.end()
+    await expect(answer).rejects.toThrow(/選択が中断されました/)
+  })
+})
+
 describe('runCli analyze', () => {
   it('requires protocol inputs', async () => {
     await expect(runCli(['analyze', '--json-output', '-'])).rejects.toThrow(
@@ -135,7 +189,56 @@ describe('runCli analyze', () => {
     ).rejects.toThrow(/--robot-type/)
   })
 
-  it('analyzes a detected Flex protocol with an injected python override', async () => {
+  it('prompts for robotType when --robot-type is omitted', async () => {
+    const dir = await makeTempDir()
+    const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
+    const shim = await createShim(
+      dir,
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+const outPath = args[args.indexOf('--json-output') + 1]
+console.log('flex protocol output')
+fs.writeFileSync(outPath, JSON.stringify({ result: { errors: [] }, robotType: 'OT-3 Standard' }))
+process.exit(0)
+`,
+    )
+    const output = captureOutput()
+    output.mock()
+    const logger = createLogger({ write: () => {} })
+
+    const code = await runCli([protocol, '--flex-python', shim, '--json-output', '-'], logger, {
+      ...nodeShimDeps(),
+      promptRobotProfile: async () => 'flex',
+    })
+
+    expect(code).toBe(0)
+    expect(JSON.parse(output.stdout())).toEqual({
+      result: { errors: [] },
+      robotType: 'OT-3 Standard',
+    })
+    expect(output.stderr()).toContain('flex protocol output')
+  })
+
+  it('requires --robot-type in a non-interactive shell', async () => {
+    const dir = await makeTempDir()
+    const protocol = await writeFile(dir, 'protocol.py', ot2Protocol)
+    const original = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
+    Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true })
+    try {
+      await expect(runCli(['analyze', protocol, '--check'])).rejects.toThrow(
+        /--robot-type ot2\|flex を指定してください/,
+      )
+    } finally {
+      if (original != null) {
+        Object.defineProperty(process.stdin, 'isTTY', original)
+      } else {
+        delete (process.stdin as unknown as Record<string, unknown>)['isTTY']
+      }
+    }
+  })
+
+  it('analyzes a Flex protocol with an injected python override', async () => {
     const dir = await makeTempDir()
     const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
     const shim = await createShim(
@@ -154,7 +257,7 @@ process.exit(0)
     const logger = createLogger({ write: () => {} })
 
     const code = await runCli(
-      [protocol, '--flex-python', shim, '--json-output', '-'],
+      [protocol, '--robot-type', 'flex', '--flex-python', shim, '--json-output', '-'],
       logger,
       nodeShimDeps(),
     )
@@ -167,7 +270,7 @@ process.exit(0)
     expect(output.stderr()).toContain('flex protocol output')
   })
 
-  it('analyzes a default OT-2 python protocol and logs detection in verbose mode', async () => {
+  it('analyzes an OT-2 python protocol and logs selection in verbose mode', async () => {
     const dir = await makeTempDir()
     const protocol = await writeFile(dir, 'protocol.py', ot2Protocol)
     const shim = await createShim(
@@ -186,7 +289,17 @@ process.exit(0)
     const logger = createLogger({ verbose: true, write: (chunk) => logMessages.push(chunk) })
 
     const code = await runCli(
-      ['analyze', protocol, '--ot2-python', shim, '--json-output', '-', '--verbose'],
+      [
+        'analyze',
+        protocol,
+        '--robot-type',
+        'ot2',
+        '--ot2-python',
+        shim,
+        '--json-output',
+        '-',
+        '--verbose',
+      ],
       logger,
       nodeShimDeps(),
     )
@@ -209,7 +322,7 @@ process.exit(255)
     captureOutput().mock()
 
     const code = await runCli(
-      ['analyze', protocol, '--flex-python', shim, '--check'],
+      ['analyze', protocol, '--robot-type', 'flex', '--flex-python', shim, '--check'],
       createLogger({ write: () => {} }),
       nodeShimDeps(),
     )
@@ -238,14 +351,18 @@ process.exit(0)
     let observedPython: string | undefined
     let leasesDuringRun = -1
 
-    const code = await runCli([protocol, '--json-output', '-'], createLogger({ write: () => {} }), {
-      cacheRoot: cache,
-      launchAnalyzer: (selectedPython) => {
-        observedPython = selectedPython
-        leasesDuringRun = leaseFileCount(cache, 'flex')
-        return { command: process.execPath, argsPrefix: [shim] }
+    const code = await runCli(
+      [protocol, '--robot-type', 'flex', '--json-output', '-'],
+      createLogger({ write: () => {} }),
+      {
+        cacheRoot: cache,
+        launchAnalyzer: (selectedPython) => {
+          observedPython = selectedPython
+          leasesDuringRun = leaseFileCount(cache, 'flex')
+          return { command: process.execPath, argsPrefix: [shim] }
+        },
       },
-    })
+    )
 
     expect(code).toBe(0)
     expect(observedPython).toBe(python)
@@ -262,20 +379,16 @@ process.exit(0)
     const shim = await createShim(dir, 'process.exit(255)')
     captureOutput().mock()
 
-    const code = await runCli([protocol, '--json-output', '-'], createLogger({ write: () => {} }), {
-      cacheRoot: cache,
-      launchAnalyzer: () => ({ command: process.execPath, argsPrefix: [shim] }),
-    })
+    const code = await runCli(
+      [protocol, '--robot-type', 'flex', '--json-output', '-'],
+      createLogger({ write: () => {} }),
+      {
+        cacheRoot: cache,
+        launchAnalyzer: () => ({ command: process.execPath, argsPrefix: [shim] }),
+      },
+    )
     expect(code).toBe(255)
     expect(leaseFileCount(cache, 'flex')).toBe(0)
-  })
-
-  it('rejects when no protocol candidate is found', async () => {
-    const dir = await makeTempDir()
-    const file = await writeFile(dir, 'notes.txt', 'not a protocol')
-    await expect(
-      runCli(['analyze', file, '--json-output', '-'], createLogger({ write: () => {} })),
-    ).rejects.toThrow(/プロトコル候補が見つかりません/)
   })
 
   it('validates a python override path before running', async () => {
@@ -286,6 +399,8 @@ process.exit(0)
         [
           'analyze',
           protocol,
+          '--robot-type',
+          'flex',
           '--flex-python',
           path.join(dir, 'missing-python'),
           '--json-output',
@@ -334,6 +449,8 @@ process.exit(0)
         [
           'analyze',
           protocol,
+          '--robot-type',
+          'ot2',
           '--flex-python',
           path.join(dir, 'missing-python'),
           '--ot2-python',
@@ -350,6 +467,8 @@ process.exit(0)
       [
         'analyze',
         protocol,
+        '--robot-type',
+        'ot2',
         '--ot2-python',
         await createShim(dir, 'process.exit(0)', 'ot2-python-2.cjs'),
         '--flex-python',

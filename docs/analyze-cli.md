@@ -7,7 +7,8 @@ TypeScript 製の CLI から、Flex 用と OT-2 用の 2 つの Python analyzer 
 - Flex 用: 最新の `opentrons` を固定バージョンで利用
 - OT-2 用: `opentrons==9.0.0`（API 2.28 対応、OT-2 simulator を含む）を利用
 - Python 環境は `uv` で初回実行時に自動構築し、キャッシュディレクトリに保存する
-- Python プロトコルは `requirements.robotType`、JSON プロトコルは `robot.model` で振り分ける
+- analyzer のプロファイルは `--robot-type ot2|flex` で選択し、端末では未指定時に ot2 / flex を対話選択できる。非対話環境では `--robot-type` を必須にする
+- プロトコル内の `robotType` や `apiLevel` の検証は `opentrons.cli analyze` に任せる
 - 生成される analysis JSON は Python の `opentrons.cli analyze` の出力をそのまま返す
 
 前提:
@@ -24,20 +25,18 @@ protocol-analyze-cli/
   tsconfig.json
   vitest.config.ts
   src/
-    cli.ts              # エントリポイント、サブコマンド、引数解析
+    cli.ts              # エントリポイント、サブコマンド、引数解析、robotType 選択
     analyzers.ts        # analyzer のバージョン固定マニフェスト
     types.ts            # 共通型
-    detectRobotType.ts  # 入力ファイルから robotType / apiLevel を判定
-    pythonLiteral.ts    # Python のトップレベルリテラル辞書パーサー
-    provision.ts        # uv による環境構築、キャッシュ、ロック
+    provision.ts        # uv による環境構築、キャッシュ、ロック、lease
     runAnalyzer.ts      # Python CLI の起動と JSON 出力の受け渡し
     logger.ts
   tests/
-    detectRobotType.test.ts
-    pythonLiteral.test.ts
-    provision.test.ts
     cli.test.ts
+    provision.test.ts
+    runAnalyzer.test.ts
   README.md
+  README_JA.md
   LICENSE
 ```
 
@@ -51,7 +50,7 @@ protocol-analyze-cli/
     "protocol-analyze": "./dist/cli.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   }
 }
 ```
@@ -63,22 +62,12 @@ protocol-analyze-cli/
 ```ts
 // src/types.ts
 export type RobotProfile = 'flex' | 'ot2'
-export type RobotType = 'OT-2 Standard' | 'OT-3 Standard'
 
 export interface AnalyzerSpec {
   profile: RobotProfile
   python: string
   packageName: 'opentrons'
   version: string
-}
-
-export interface DetectionResult {
-  profile: RobotProfile
-  robotType: RobotType
-  apiVersion: string | null
-  schemaVersion: number | null
-  source: 'override' | 'json' | 'python'
-  message?: string
 }
 
 export interface CliOptions {
@@ -92,10 +81,9 @@ export interface CliOptions {
   logLevel?: string
   leaks: boolean
   leaksDebug: boolean
-  robotTypeOverride?: RobotProfile
   flexPython?: string
   ot2Python?: string
-  mainFile?: string
+  verbose?: boolean
 }
 
 export interface ReadyMarker {
@@ -134,118 +122,28 @@ export const ANALYZERS: Record<RobotProfile, AnalyzerSpec> = {
 
 バージョンを変更するとキャッシュディレクトリ名が変わるため、古い環境と混ざらない。
 
-## 5. robotType の判定
+## 5. robotType の選択
 
-### 5.1 判定ルール
+analyzer のプロファイルは Python / JSON のソースから推測せず、ユーザーが選ぶ。protocol を書いた時点で robotType は確定しているため、静的解析の取りこぼしで誤った analyzer を選ぶより、明示選択を優先する。
 
-| 入力 | 判定 |
-|---|---|
-| JSON プロトコル | `robot.model` が `OT-2 Standard` なら OT-2、`OT-3 Standard` なら Flex |
-| Python プロトコル | `requirements.robotType` が `OT-2` なら OT-2、`Flex` / `OT-3` なら Flex |
-| Python プロトコルで `robotType` 未指定 | 既存 Python 実装と同じく **OT-2 Standard** |
-| `--robot-type ot2\|flex` 指定 | 自動判定を上書き |
+### 5.1 選択ルール
 
-API version の検査:
+- `--robot-type ot2|flex` が指定されていればそれを使う
+- 未指定で stdin が TTY なら、stderr に選択肢を表示し stdin から入力を受ける
+  - `1` / `ot2` / `OT-2` を `ot2`、`2` / `flex` / `OT-3` を `flex` として扱う
+  - 不正な入力は再入力、EOF や中断はエラーにする
+- 未指定で非対話環境なら、`--robot-type ot2|flex` を指定するようエラーにする
+- 入力パスの存在確認だけは wrapper で行い、プロトコル形式・`robotType`・`apiLevel` の検証は `opentrons.cli analyze` に任せる
+- JSON の `robot.model` などの自動判定は行わない
 
-- OT-2: API 2.0〜2.28
-- Flex: API 2.15〜最新（現時点では 2.32）
-- JSON プロトコル: schema v6〜v8
+### 5.2 プロファイルと analyzer
 
-### 5.2 入力の展開と main ファイルの特定
+| profile | 用途 | analyzer |
+|---|---|---|
+| `ot2` | OT-2 プロトコル | `opentrons==9.0.0` |
+| `flex` | Flex プロトコル | `opentrons==10.2.0` |
 
-- 入力パスがディレクトリなら再帰的にファイルを集める
-- JSON は `schemaVersion` が数値で `commands` が配列のファイルをプロトコル候補とする
-- Python は `def run(` を持つ `.py` を候補とする
-- 候補が 1 つならそれを main とする
-- 候補が複数、または判定不能なら `--robot-type` を要求してエラーにする
-- zip バンドルは MVP では対象外とし、必要なら `--robot-type` で明示できるようにする
-
-### 5.3 Python のトップレベル情報
-
-Python プロトコルの `metadata` と `requirements` はトップレベルのリテラル辞書として書かれる。文字列検索ではなく、小さな Python リテラルパーサーで読む。
-
-対応するリテラル:
-
-- dict、list、tuple、string（シングル / ダブルクォート）、int、float、bool、None
-- コメント、末尾カンマ、ネストした辞書
-- `metadata: dict = {...}` のようなアノテーション付きのトップレベル代入
-- f-string や関数呼び出しなどリテラルでない値は「解析不能」として扱う
-
-```ts
-// src/pythonLiteral.ts
-export interface PythonStaticInfo {
-  metadata: Record<string, unknown> | null
-  requirements: Record<string, unknown> | null
-  metadataStatus: 'missing' | 'parsed' | 'unparsed'
-  requirementsStatus: 'missing' | 'parsed' | 'unparsed'
-}
-
-export function extractPythonStaticInfo(source: string): PythonStaticInfo {
-  // トップレベルの `metadata = {...}` / `requirements = {...}` を探し、
-  // 専用の再帰下降パーサーで評価する。
-  // 値がリテラルでない場合は null と unparsed を返す。
-  // 詳細実装は tests/pythonLiteral.test.ts で固定する。
-  throw new Error('not implemented in this proposal')
-}
-```
-
-メタデータの解釈:
-
-```ts
-// src/detectRobotType.ts
-function robotTypeFromPython(req: Record<string, unknown>): RobotType {
-  const value = req.robotType
-  if (value == null) return 'OT-2 Standard' // 既存実装のデフォルト
-  if (value === 'OT-2') return 'OT-2 Standard'
-  if (value === 'Flex' || value === 'OT-3') return 'OT-3 Standard'
-  throw new Error(`robotType must be 'OT-2' or 'Flex', got ${JSON.stringify(value)}`)
-}
-
-export function validateApiVersion(
-  robotType: RobotType,
-  apiVersion: string | null
-): void {
-  if (apiVersion == null) {
-    throw new Error('apiLevel がプロトコルに定義されていません')
-  }
-  const [major, minor] = apiVersion.split('.').map(Number)
-  if (major !== 2 || Number.isNaN(minor)) {
-    throw new Error(`不正な apiLevel: ${apiVersion}`)
-  }
-  if (robotType === 'OT-3 Standard' && minor < 15) {
-    throw new Error(`Flex は API 2.15 以上が必要です (指定: ${apiVersion})`)
-  }
-  if (robotType === 'OT-2 Standard' && minor > 28) {
-    throw new Error(
-      `OT-2 は API 2.28 までです (指定: ${apiVersion})。` +
-      `Flex 用プロトコルなら robotType を Flex に設定してください。`
-    )
-  }
-}
-```
-
-JSON プロトコルの判定:
-
-```ts
-function detectFromJson(json: unknown): DetectionResult {
-  if (typeof json !== 'object' || json == null) {
-    throw new Error('JSON プロトコルの形式が不正です')
-  }
-  const obj = json as Record<string, unknown>
-  const robot = obj.robot as Record<string, unknown> | undefined
-  const model = robot?.model
-  if (model !== 'OT-2 Standard' && model !== 'OT-3 Standard') {
-    throw new Error(`JSON プロトコルの robot.model が不正です: ${String(model)}`)
-  }
-  return {
-    profile: model === 'OT-2 Standard' ? 'ot2' : 'flex',
-    robotType: model,
-    apiVersion: null,
-    schemaVersion: typeof obj.schemaVersion === 'number' ? obj.schemaVersion : null,
-    source: 'json',
-  }
-}
-```
+選択したプロファイルの analyzer 環境を lease 付きで取得し、解析終了まで lease を保持する。
 
 ## 6. 環境の自動構築
 
@@ -372,7 +270,7 @@ await runCommand(python, ['-c', 'import opentrons; print(opentrons.__version__)'
 
 通常実行では `.ready.json` と必要なファイルの存在だけを確認する。`protocol-analyze env status` では実際に `python -c` でバージョンを問い合わせる。
 
-### 6.5 上級者向けの上書き
+### 6.5 既存の Python 環境を使う
 
 `--flex-python` / `--ot2-python` が指定された場合は自動構築を行わず、指定された Python 実行ファイルを使う。指定パスが実行可能かだけ確認し、バージョンは Python 側の挙動に任せる。CI や既存の Python 管理環境向けの逃げ道として用意する。
 
@@ -464,7 +362,7 @@ export async function runAnalyzer(
 - 子プロセス起動中に SIGINT / SIGTERM を受けたら子プロセスを kill し、一時ディレクトリを削除する
 - 通常終了では Python CLI の終了コードをそのまま返す
 - `--check` で解析エラーがある場合、Python 側の `-1` はシェル上では `255` になる。既存 CLI と挙動を揃える
-- `uv` 不足、環境構築失敗、robotType 判定不能などのラッパー固有エラーは終了コード `2` とし、原因を stderr に出す
+- `uv` 不足、環境構築失敗、非対話環境での `--robot-type` 未指定などのラッパー固有エラーは終了コード `2` とし、原因を stderr に出す
 
 ## 8. CLI のサブコマンド
 
@@ -500,88 +398,38 @@ protocol-analyze env clean
 ## 9. CLI エントリポイントの実装イメージ
 
 ```ts
-#!/usr/bin/env node
-// src/cli.ts
-import { parseArgs } from 'node:util'
-import { ANALYZERS } from './analyzers.js'
-import { detectRobotType } from './detectRobotType.js'
-import { ensureAnalyzer } from './provision.js'
-import { runAnalyzer } from './runAnalyzer.js'
-import { log } from './logger.js'
+// src/cli.ts の analyze フロー
+const profileFromFlag =
+  values['robot-type'] !== undefined ? parseRobotProfile(values['robot-type']) : undefined
+validateAnalyzerOptions(options)
+await validateInputPaths(positionals)
 
-async function main(): Promise<number> {
-  const rawArgs = process.argv.slice(2)
-  const command = rawArgs[0] === 'env' || rawArgs[0] === 'analyze' ? rawArgs.shift()! : 'analyze'
-
-  const { values, positionals } = parseArgs({
-    args: rawArgs,
-    allowPositionals: true,
-    options: {
-      'json-output': { type: 'string' },
-      'human-json-output': { type: 'string' },
-      check: { type: 'boolean', default: false },
-      'rtp-values': { type: 'string' },
-      'rtp-files': { type: 'string' },
-      'log-output': { type: 'string' },
-      'log-level': { type: 'string' },
-      leaks: { type: 'boolean', default: false },
-      'leaks-debug': { type: 'boolean', default: false },
-      'robot-type': { type: 'string' },
-      'flex-python': { type: 'string' },
-      'ot2-python': { type: 'string' },
-    },
-  })
-
-  if (command === 'env') {
-    return await handleEnvCommand(positionals, values)
-  }
-
-  if (positionals.length === 0) {
-    throw new Error('解析するプロトコルファイルを指定してください')
-  }
-
-  const options = {
-    inputs: positionals,
-    jsonOutput: values['json-output'],
-    humanJsonOutput: values['human-json-output'],
-    check: Boolean(values.check),
-    rtpValues: values['rtp-values'],
-    rtpFiles: values['rtp-files'],
-    logOutput: values['log-output'],
-    logLevel: values['log-level'],
-    leaks: Boolean(values.leaks),
-    leaksDebug: Boolean(values['leaks-debug']),
-    robotTypeOverride: parseRobotTypeOverride(values['robot-type']),
-    flexPython: values['flex-python'],
-    ot2Python: values['ot2-python'],
-  }
-
-  const detection = await detectRobotType(options)
-  log(`robotType=${detection.robotType} profile=${detection.profile}`)
-
-  const python =
-    detection.profile === 'flex'
-      ? options.flexPython ?? (await ensureAnalyzer(ANALYZERS.flex))
-      : options.ot2Python ?? (await ensureAnalyzer(ANALYZERS.ot2))
-
-  return await runAnalyzer(python, options, log)
+let profile = profileFromFlag
+if (profile === undefined) {
+  if (deps.promptRobotProfile !== undefined) profile = await deps.promptRobotProfile()
+  else if (process.stdin.isTTY) profile = await promptRobotProfile(process.stdin, process.stderr)
+  else throw new Error('--robot-type ot2|flex を指定してください (非対話環境では選択できません)')
 }
 
-main()
-  .then(code => process.exit(code))
-  .catch(error => {
-    console.error(error instanceof Error ? error.message : String(error))
-    process.exit(2)
-  })
+const spec = profile === 'flex' ? ANALYZERS.flex : ANALYZERS.ot2
+const lease = await acquireAnalyzer(spec)
+try {
+  return await runAnalyzer(lease.python, options, log)
+} finally {
+  await lease.release()
+}
 ```
+
+選択したプロファイルの環境は lease を保持したまま解析し、終了後に解放する。
 
 ## 10. エラーと UX
 
 - 環境構築中のメッセージは必ず stderr に出す（stdout は JSON 専用）
+- robotType の選択プロンプトも stderr に出す
 - 初回実行時だけ、どの analyzer を構築しているかと進捗を表示する
 - 2 回目以降は環境チェックのログを出さず、解析だけを実行する
 - `--log-level` は Python CLI にそのまま渡し、ラッパー自身のログは `--verbose` など別オプションにする
-- 判定不能時は `--robot-type ot2|flex` を案内する
+- 非対話環境で `--robot-type` が未指定なら、`--robot-type ot2|flex` を指定するよう案内する
 - `uv` 不在時はインストール先 URL と環境変数を案内する
 - 部分構築で失敗した場合は、一時ディレクトリを削除して次回再構築できる状態にする
 
@@ -589,25 +437,25 @@ main()
 
 ### ユニットテスト
 
-- `pythonLiteral.ts`: 文字列、dict、list、コメント、ネスト、非リテラルの失敗
-- `detectRobotType.ts`:
-  - JSON の `OT-2 Standard` / `OT-3 Standard`
-  - Python の `requirements.robotType` が `OT-2` / `Flex` / `OT-3` / 未指定
-  - `apiLevel` の 2.0、2.14、2.15、2.28、2.29 の境界
-  - 複数候補ファイル時のエラー
-- `provision.ts`: キャッシュヒット、初回構築、部分構築、同時実行ロック、`uv` 不在
+- `cli.ts`:
+  - `--robot-type` の解釈と不正値のエラー
+  - 端末での対話選択（番号・名前・不正入力の再入力・EOF）
+  - 非対話環境で未指定時のエラー
+  - 解析中の lease 保持と終了時の解放
+  - help / version、`env` サブコマンド
+- `provision.ts`: キャッシュヒット、初回構築、部分構築、同時実行ロック、`uv` 不在、lease と clean の待ち合わせ
 - `runAnalyzer.ts`: stdout 一時ファイルへの退避、終了コード、シグナル、一時ファイル削除
 
 ### 結合テスト
 
 - リポジトリの OT-2 / Flex プロトコル fixture を使って実際に解析し、`result`、`robotType`、`commands` の上位フィールドを確認する
-- `opentrons==9.0.0` と最新版の両方で、同じ CLI 引数から期待どおりの profile が選ばれることを確認する
+- `--robot-type ot2` と `--robot-type flex` で、それぞれ `opentrons==9.0.0` と最新版の analyzer が選ばれることを確認する
 - ネットワークなしの状態で 2 回目以降が動くことを確認する
 - CI では `env setup` を事前に実行してキャッシュを再利用するジョブと、初回セットアップを含むジョブを分ける
 
 ## 12. 段階的な実装順序
 
-1. `pythonLiteral.ts` と `detectRobotType.ts` を作り、検出ロジックを単体テストで固定する
+1. `cli.ts` で robotType の明示選択と端末での対話選択を実装し、テストで固定する
 2. `provision.ts` で 1 プロファイルの構築・キャッシュ・ロック・検証を通す
 3. `runAnalyzer.ts` で Python CLI の起動、stdout 分離、終了コード伝播を通す
 4. `cli.ts` で 2 プロファイルへの振り分けと `env` サブコマンドを追加する
@@ -617,7 +465,6 @@ main()
 
 - `uv` 単体バイナリをプラットフォーム別 optional dependency として同梱する
 - lockfile を生成して `uv pip sync --require-hashes` を使い、依存解決をさらに固定する
-- zip プロトコルバンドルの main ファイル検出に対応する
 - 出力 JSON のトップレベル構造を検証する `--validate` オプションを追加する
 - 複数プロトコルを受け取って並列解析するバッチモードを追加する
 

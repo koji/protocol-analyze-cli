@@ -25,17 +25,20 @@ The `protocol-analyze` command is emitted to `dist/cli.js`.
 
 ```bash
 # Analyze a protocol and write the analysis JSON to stdout
+protocol-analyze analyze protocol.py --robot-type flex --json-output -
+
+# When --robot-type is omitted in a terminal, choose ot2 or flex interactively
 protocol-analyze analyze protocol.py --json-output -
 
 # Write output to a file / validate with --check
-protocol-analyze analyze protocol.py --json-output result.json
-protocol-analyze analyze protocol.py --check
+protocol-analyze analyze protocol.py --robot-type ot2 --json-output result.json
+protocol-analyze analyze protocol.py --robot-type ot2 --check
 
-# Specify robotType when it cannot be detected automatically (multiple candidates, zip bundles, etc.)
+# Zip bundles and other inputs also use the selected analyzer
 protocol-analyze analyze bundle.zip --robot-type flex --json-output -
 
 # Use an existing Python environment
-protocol-analyze analyze protocol.py --flex-python /path/to/python --json-output -
+protocol-analyze analyze protocol.py --robot-type flex --flex-python /path/to/python --json-output -
 ```
 
 ### Subcommands
@@ -57,11 +60,11 @@ protocol-analyze env clean --profile ot2 --yes
 | `--rtp-values <path>` / `--rtp-files <path>` | Forwarded to the Python CLI |
 | `--log-output <path>` / `--log-level <level>` | Forwarded to the Python CLI |
 | `--leaks` / `--leaks-debug` | Forwarded to the Python CLI |
-| `--robot-type ot2\|flex` | Override automatic robotType detection |
+| `--robot-type ot2\|flex` | Analyzer profile. Prompted in a terminal when omitted; required in non-interactive shells |
 | `--flex-python <path>` / `--ot2-python <path>` | Use the specified Python executable |
 | `--verbose` | Write wrapper diagnostics to stderr |
 
-Wrapper-specific errors (`uv` missing, environment build failure, undetectable robotType, etc.) exit with code `2`. The analyzer's exit code is returned as-is.
+Wrapper-specific errors (`uv` missing, environment build failure, missing `--robot-type` in a non-interactive shell, etc.) exit with code `2`. The analyzer's exit code is returned as-is.
 
 ## Development
 
