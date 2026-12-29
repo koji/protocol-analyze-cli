@@ -27,5 +27,5 @@ Env clean options:
 
 Other:
   --help, -h                      Show this help
-  --version                       Show the version
-`
+  --version, -v                       Show the version
+  `

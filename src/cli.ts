@@ -480,7 +480,7 @@ export async function runCli(argv: string[], logger?: Logger, deps: CliDeps = {}
     process.stdout.write(HELP_TEXT)
     return 0
   }
-  if (optionArgs.includes('--version')) {
+  if (optionArgs.includes('--version') || optionArgs.includes('-v')) {
     process.stdout.write(`${readPackageVersion()}\n`)
     return 0
   }
