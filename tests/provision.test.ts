@@ -244,7 +244,7 @@ describe('ensureAnalyzer', () => {
 
     expect(result).toBe(python)
     expect(calls).toEqual([])
-    expect(output.join('')).toContain('既存の ot2 環境を再利用します')
+    expect(output.join('')).toContain('Reusing the existing ot2 environment')
     expect(await exists(profileLockPath(cache))).toBe(false)
   })
 
@@ -298,8 +298,8 @@ describe('ensureAnalyzer', () => {
 
     expect(await fs.readdir(path.join(cache, 'analyzers'))).toEqual([profileDirName(ot2)])
     expect(await exists(profileLockPath(cache))).toBe(false)
-    expect(output.join('')).toContain('構築しています')
-    expect(output.join('')).toContain('構築が完了しました')
+    expect(output.join('')).toContain('Building the ot2 analyzer')
+    expect(output.join('')).toContain('Finished building the ot2 analyzer')
   })
 
   it('cleans up a partial build after a failure and rebuilds next time', async () => {
@@ -342,7 +342,7 @@ describe('ensureAnalyzer', () => {
         runCommand: runner,
         logger: createLogger({ write: () => {} }),
       }),
-    ).rejects.toThrow(/バージョンが一致しません/)
+    ).rejects.toThrow(/version mismatch/)
 
     expect(await fs.readdir(path.join(cache, 'analyzers'))).toEqual([])
     expect(await exists(profileLockPath(cache))).toBe(false)
@@ -382,7 +382,7 @@ describe('ensureAnalyzer', () => {
         lockRetryMs: 5,
         logger: createLogger({ write: () => {} }),
       }),
-    ).rejects.toThrow(/ロックを取得できません/)
+    ).rejects.toThrow(/Could not acquire the environment lock/)
     expect(calls).toEqual([])
   })
 
@@ -461,10 +461,10 @@ describe('ensureAnalyzer', () => {
         lockRetryMs: 5,
         logger,
       }),
-    ).rejects.toThrow(/ロックを取得できません/)
+    ).rejects.toThrow(/Could not acquire the environment lock/)
 
     expect(calls).toEqual([])
-    expect(output.join('')).toContain('構築完了を待っています')
+    expect(output.join('')).toContain('Waiting for the ot2 analyzer build to finish')
   })
 
   it('reclaims a lock path that cannot be read without hanging forever', async () => {
@@ -481,7 +481,7 @@ describe('ensureAnalyzer', () => {
         lockRetryMs: 5,
         logger: createLogger({ write: () => {} }),
       }),
-    ).rejects.toThrow(/ロックを取得できません/)
+    ).rejects.toThrow(/Could not acquire the environment lock/)
     expect(calls).toEqual([])
   })
 
@@ -624,7 +624,7 @@ describe('acquireAnalyzer', () => {
         lockRetryMs: 5,
         logger: silentLogger(),
       }),
-    ).rejects.toThrow(/実行中の analyzer の完了を待てませんでした/)
+    ).rejects.toThrow(/Timed out waiting for running analyzers to finish/)
 
     expect(await exists(envDir)).toBe(true)
     await lease.release()
@@ -699,7 +699,7 @@ describe('getProfileStatus', () => {
     await createReadySelector(cache, ot2, { python: '3.11' })
     const status = await getProfileStatus(ot2, { cacheRoot: cache })
     expect(status.ready).toBe(false)
-    expect(status.error).toContain('不完全')
+    expect(status.error).toContain('incomplete')
   })
 
   it('holds the profile lock during the probe so cleanup waits', async () => {
@@ -805,7 +805,7 @@ describe('cleanCache', () => {
         lockRetryMs: 5,
         logger: createLogger({ write: () => {} }),
       }),
-    ).rejects.toThrow(/ロックを取得できません/)
+    ).rejects.toThrow(/Could not acquire the environment lock/)
     expect(await exists(ot2Dir)).toBe(true)
     expect(await exists(lockPath)).toBe(true)
   })
@@ -849,9 +849,9 @@ describe('validatePythonExecutable', () => {
     const relative = path.relative(process.cwd(), executable)
     await expect(validatePythonExecutable(relative)).resolves.toBe(path.resolve(executable))
     await expect(validatePythonExecutable(path.join(dir, 'missing'))).rejects.toThrow(
-      /見つからないか実行できません/,
+      /not found or is not executable/,
     )
-    await expect(validatePythonExecutable(dir)).rejects.toThrow(/見つからないか実行できません/)
+    await expect(validatePythonExecutable(dir)).rejects.toThrow(/not found or is not executable/)
   })
 
   it.skipIf(process.platform === 'win32')('rejects a non-executable file', async () => {
@@ -859,7 +859,7 @@ describe('validatePythonExecutable', () => {
     const plain = path.join(dir, 'plain')
     await fs.writeFile(plain, '#!/bin/sh\n')
     await fs.chmod(plain, 0o644)
-    await expect(validatePythonExecutable(plain)).rejects.toThrow(/見つからないか実行できません/)
+    await expect(validatePythonExecutable(plain)).rejects.toThrow(/not found or is not executable/)
   })
 
   it.skipIf(process.platform === 'win32')(
@@ -891,7 +891,7 @@ describe('runCommand', () => {
 
   it('rejects when the executable is missing', async () => {
     await expect(runCommand('/definitely/missing-command', [])).rejects.toThrow(
-      /コマンドを実行できません/,
+      /Could not run command/,
     )
   })
 

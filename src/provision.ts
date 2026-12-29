@@ -29,7 +29,7 @@ export class CommandCancelledError extends Error {
   readonly exitCode: number
 
   constructor(command: string, args: string[], signal: NodeJS.Signals) {
-    super(`コマンドが中断されました (${signal}): ${command} ${args.join(' ')}`)
+    super(`Command cancelled (${signal}): ${command} ${args.join(' ')}`)
     this.name = 'CommandCancelledError'
     this.signal = signal
     const signals = os.constants.signals as Record<string, number | undefined>
@@ -74,7 +74,7 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
       if (settled) return
       settled = true
       cleanup()
-      reject(new Error(`コマンドを実行できません: ${command} (${error.message})`))
+      reject(new Error(`Could not run command: ${command} (${error.message})`))
     })
     child.on('close', (code) => {
       if (settled) return
@@ -91,7 +91,7 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
       const detail = (stderr.trim() || stdout.trim()).split('\n').slice(-20).join('\n')
       reject(
         new Error(
-          `${command} ${args.join(' ')} が失敗しました (exit ${code ?? 'unknown'})` +
+          `${command} ${args.join(' ')} failed (exit ${code ?? 'unknown'})` +
             (detail ? `: ${detail}` : ''),
         ),
       )
@@ -134,8 +134,8 @@ export async function findUv(runner: CommandRunner = runCommand): Promise<string
   } catch (error) {
     if (error instanceof CommandCancelledError) throw error
     throw new Error(
-      'uv が見つかりません。https://docs.astral.sh/uv/ からインストールするか、' +
-        'PROTOCOL_ANALYZE_UV_PATH で実行パスを指定してください。',
+      'uv was not found. Install it from https://docs.astral.sh/uv/ ' +
+        'or set PROTOCOL_ANALYZE_UV_PATH to its executable path.',
     )
   }
 }
@@ -295,7 +295,7 @@ async function createReclaimClaim(
       await fs.rm(tempPath, { force: true })
     }
   }
-  throw new Error(`ロック回収用の claim を作成できませんでした (${lockDir})`)
+  throw new Error(`Could not create a lock reclamation claim (${lockDir})`)
 }
 
 async function tryReclaimStaleLock(
@@ -342,7 +342,7 @@ export async function acquireLock(
   const wait = async (): Promise<void> => {
     if (Date.now() >= deadline) {
       throw new Error(
-        `環境構築のロックを取得できませんでした (${lockPath})。別のプロセスが構築中の可能性があります。`,
+        `Could not acquire the environment lock (${lockPath}). Another process may be building the environment.`,
       )
     }
     if (!notified) {
@@ -477,8 +477,8 @@ async function waitForLeasesToDrain(
     if (active === 0) return
     if (Date.now() >= deadline) {
       throw new Error(
-        `実行中の analyzer の完了を待てませんでした (${profiles.join(', ')})。` +
-          '時間をおいて再実行してください。',
+        `Timed out waiting for running analyzers to finish (${profiles.join(', ')}). ` +
+          'Try again later.',
       )
     }
     if (!notified) {
@@ -515,7 +515,7 @@ async function acquireProfileLock(
     retryMs: options.lockRetryMs ?? DEFAULT_LOCK_RETRY_MS,
     onWait: () => {
       log.info(
-        `[protocol-analyze] ${spec.profile} 用 analyzer の構築完了を待っています (${lockPath})`,
+        `[protocol-analyze] Waiting for the ${spec.profile} analyzer build to finish (${lockPath})`,
       )
     },
   })
@@ -534,13 +534,13 @@ async function ensureEnvironmentLocked(
   const finalPython = pythonBinary(path.join(finalDir, '.venv'))
   const existing = await readReadyMarker(finalDir)
   if (existing != null && readyMarkerMatches(existing, spec) && (await fileExists(finalPython))) {
-    log.debug(`既存の ${spec.profile} 環境を再利用します: ${finalDir}`)
+    log.debug(`Reusing the existing ${spec.profile} environment: ${finalDir}`)
     return finalPython
   }
 
   const uv = options.uvPath ?? (await findUv(runner))
   log.info(
-    `[protocol-analyze] ${spec.profile} 用 analyzer を構築しています ` +
+    `[protocol-analyze] Building the ${spec.profile} analyzer ` +
       `(${spec.packageName}==${spec.version}, Python ${spec.python})`,
   )
   await fs.mkdir(analyzersDir, { recursive: true })
@@ -568,8 +568,8 @@ async function ensureEnvironmentLocked(
     const installedVersion = verification.stdout.trim()
     if (installedVersion !== spec.version) {
       throw new Error(
-        `インストールされた ${spec.packageName} のバージョンが一致しません: ` +
-          `期待 ${spec.version}, 実際 ${installedVersion || '(不明)'}`,
+        `Installed ${spec.packageName} version mismatch: ` +
+          `expected ${spec.version}, got ${installedVersion || '(unknown)'}`,
       )
     }
     const marker: ReadyMarker = {
@@ -585,12 +585,12 @@ async function ensureEnvironmentLocked(
       timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
       retryMs: options.lockRetryMs ?? DEFAULT_LOCK_RETRY_MS,
       onWait: () => {
-        log.info(`[protocol-analyze] ${spec.profile} 用 analyzer の実行完了を待っています`)
+        log.info(`[protocol-analyze] Waiting for the ${spec.profile} analyzer to finish`)
       },
     })
     await fs.rm(finalDir, { recursive: true, force: true })
     await fs.rename(tmpDir, finalDir)
-    log.info(`[protocol-analyze] ${spec.profile} 用 analyzer の構築が完了しました`)
+    log.info(`[protocol-analyze] Finished building the ${spec.profile} analyzer`)
     return pythonBinary(path.join(finalDir, '.venv'))
   } catch (error) {
     await fs.rm(tmpDir, { recursive: true, force: true })
@@ -681,8 +681,8 @@ export async function getProfileStatus(
         version: null,
         error:
           marker == null
-            ? '.ready.json がありません'
-            : '環境が不完全です (.ready.json と Python が一致しません)',
+            ? '.ready.json is missing'
+            : 'Environment is incomplete (.ready.json and Python do not match)',
       }
     }
     const runner = options.runCommand ?? runCommand
@@ -744,7 +744,7 @@ export async function cleanCache(
         timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
         retryMs: options.lockRetryMs ?? DEFAULT_LOCK_RETRY_MS,
         onWait: () => {
-          log.info(`[protocol-analyze] ${profile} 用 analyzer の処理完了を待っています`)
+          log.info(`[protocol-analyze] Waiting for the ${profile} analyzer to finish`)
         },
       })
       releases.push(release)
@@ -754,7 +754,7 @@ export async function cleanCache(
       timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
       retryMs: options.lockRetryMs ?? DEFAULT_LOCK_RETRY_MS,
       onWait: () => {
-        log.info('[protocol-analyze] 実行中の analyzer の完了を待っています')
+        log.info('[protocol-analyze] Waiting for running analyzers to finish')
       },
     })
 
@@ -850,6 +850,8 @@ export async function validatePythonExecutable(pythonPath: string): Promise<stri
     await fs.access(resolvedPath, fsConstants.X_OK)
     return resolvedPath
   } catch {
-    throw new Error(`指定された Python 実行ファイルが見つからないか実行できません: ${pythonPath}`)
+    throw new Error(
+      `The specified Python executable was not found or is not executable: ${pythonPath}`,
+    )
   }
 }
