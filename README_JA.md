@@ -73,6 +73,14 @@ protocol-analyze env clean --profile ot2 --yes
 | `--overwrite` | 既存の出力ファイルを確認なしで上書きする |
 | `--verbose` | ラッパー自身の診断ログを stderr に出す |
 
+### Runtime Parameters
+
+`--rtp-values <path>` と `--rtp-files <path>` は flex / ot2 のどちらでも受け付け、値をそのまま `opentrons.cli analyze` へ転送します。ラッパー側ではファイルの解析や検証は行わず、形式やエラー時の挙動は選択した `opentrons` バージョンの仕様に従います。相対パスはコマンドのカレントディレクトリ基準で解決されます。
+
+```bash
+protocol-analyze analyze protocol.py --robot-type flex --rtp-values values.json --json-output -
+```
+
 既定の出力名は単一ファイル入力の場合だけ利用できます。出力先が既に存在する場合は端末で上書き確認を行い、非対話環境では `--overwrite` を指定するか別の出力先を指定してください。
 
 ラッパー固有のエラー（`uv` 不在、環境構築失敗、非対話環境での `--robot-type` 未指定など）は終了コード `2` で返します。analyzer の終了コードはそのまま返します。
