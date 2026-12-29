@@ -2,8 +2,12 @@
 
 A TypeScript CLI that analyzes Opentrons Python and JSON protocols with pinned Flex and OT-2 analyzers.
 
-- Flex: `opentrons==10.2.0`
-- OT-2: `opentrons==9.0.0`
+## Current analyzer versions
+
+| CLI package | Flex analyzer | OT-2 analyzer | Python |
+|---|---|---|---|
+| `protocol-analyze-cli@0.0.4` | `opentrons==10.2.0` | `opentrons==9.0.0` | 3.12 |
+
 - The Python environment is created with `uv` on first use and stored in the OS cache directory
 - After the first setup, it works offline
 
