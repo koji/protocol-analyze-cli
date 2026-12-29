@@ -124,17 +124,17 @@ describe('buildAnalyzerArgs', () => {
     ])
   })
 
-  it('passes explicit output file paths through untouched', () => {
+  it('passes the staged output path to python', () => {
     const args = buildAnalyzerArgs(baseOptions({ jsonOutput: 'out.json' }), {
       jsonStdout: false,
-      jsonPath: '/tmp/unused.json',
+      jsonPath: '/tmp/staged.json',
     })
     expect(args).toEqual([
       '-m',
       'opentrons.cli',
       'analyze',
       '--json-output',
-      'out.json',
+      '/tmp/staged.json',
       '--',
       'protocol.py',
     ])
@@ -311,6 +311,66 @@ process.exit(0)
     await expect(
       runAnalyzer(shim, baseOptions({ jsonOutput: '-' }), silentLogger(), captured.io),
     ).rejects.toThrow(/JSON 出力が生成されませんでした/)
+  })
+
+  it('does not clobber an existing output unless overwrite was authorized', async () => {
+    const dir = await makeTempDir()
+    const target = path.join(dir, 'out.json')
+    await fs.writeFile(target, 'ORIGINAL')
+    const shim = await createShim(
+      dir,
+      'fake-python.cjs',
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+fs.writeFileSync(args[args.indexOf('--json-output') + 1], JSON.stringify({ ok: true }))
+process.exit(0)
+`,
+    )
+    const captured = captureIO()
+    await expect(
+      runAnalyzer(shim, baseOptions({ jsonOutput: target }), silentLogger(), captured.io),
+    ).rejects.toThrow(/既に存在します/)
+    expect(await fs.readFile(target, 'utf8')).toBe('ORIGINAL')
+
+    const code = await runAnalyzer(
+      shim,
+      baseOptions({ jsonOutput: target, overwrite: true }),
+      silentLogger(),
+      captured.io,
+    )
+    expect(code).toBe(0)
+    expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual({ ok: true })
+  })
+
+  it('publishes new outputs atomically when two runs race', async () => {
+    const dir = await makeTempDir()
+    const target = path.join(dir, 'out.json')
+    const shim = await createShim(
+      dir,
+      'fake-python.cjs',
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+const outPath = args[args.indexOf('--json-output') + 1]
+setTimeout(() => {
+  fs.writeFileSync(outPath, JSON.stringify({ ok: true }))
+  process.exit(0)
+}, 30)
+`,
+    )
+    const results = await Promise.allSettled([
+      runAnalyzer(shim, baseOptions({ jsonOutput: target }), silentLogger(), captureIO().io),
+      runAnalyzer(shim, baseOptions({ jsonOutput: target }), silentLogger(), captureIO().io),
+    ])
+    const fulfilled = results.filter((result) => result.status === 'fulfilled')
+    const rejected = results.filter((result) => result.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    expect((rejected[0] as PromiseRejectedResult).reason.message).toMatch(/既に存在します/)
+    expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual({ ok: true })
+    const entries = await fs.readdir(dir)
+    expect(entries.filter((name) => name.includes('.out.json.tmp-'))).toEqual([])
   })
 
   it('rejects when the python executable cannot be started', async () => {

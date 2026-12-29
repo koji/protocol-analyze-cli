@@ -275,22 +275,31 @@ async function outputFileExists(target: string): Promise<boolean> {
   }
 }
 
+interface OverwriteDecision {
+  proceed: boolean
+  overwriteAuthorized: boolean
+}
+
 async function confirmOverwrites(
   options: CliOptions,
   overwrite: boolean,
   deps: CliDeps,
   log: Logger,
-): Promise<boolean> {
+): Promise<OverwriteDecision> {
   const target = options.jsonOutput
-  if (target === undefined || target === '-') return true
-  if (overwrite) return true
-  if (!(await outputFileExists(target))) return true
+  if (target === undefined || target === '-') {
+    return { proceed: true, overwriteAuthorized: overwrite }
+  }
+  if (overwrite) return { proceed: true, overwriteAuthorized: true }
+  if (!(await outputFileExists(target))) {
+    return { proceed: true, overwriteAuthorized: false }
+  }
   if (deps.confirmOverwrite !== undefined) {
     if (!(await deps.confirmOverwrite(target))) {
       log.info('上書きをキャンセルしました')
-      return false
+      return { proceed: false, overwriteAuthorized: false }
     }
-    return true
+    return { proceed: true, overwriteAuthorized: true }
   }
   if (!process.stdin.isTTY) {
     throw new Error(
@@ -299,9 +308,9 @@ async function confirmOverwrites(
   }
   if (!(await promptOverwrite(target, process.stdin, process.stderr))) {
     log.info('上書きをキャンセルしました')
-    return false
+    return { proceed: false, overwriteAuthorized: false }
   }
-  return true
+  return { proceed: true, overwriteAuthorized: true }
 }
 
 async function validateInputPaths(inputs: string[]): Promise<void> {
@@ -352,7 +361,11 @@ async function handleAnalyze(
       ? { jsonOutput: defaultOutputs.jsonOutput }
       : {}),
   }
-  if (!(await confirmOverwrites(options, values.overwrite, deps, log))) return 0
+  const overwriteDecision = await confirmOverwrites(options, values.overwrite, deps, log)
+  if (!overwriteDecision.proceed) return values.check ? 1 : 0
+  if (overwriteDecision.overwriteAuthorized) {
+    options.overwrite = true
+  }
 
   let profile: RobotProfile
   if (profileFromFlag !== undefined) {

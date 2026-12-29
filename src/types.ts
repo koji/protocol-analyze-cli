@@ -19,6 +19,7 @@ export interface CliOptions {
   leaksDebug: boolean
   flexPython?: string
   ot2Python?: string
+  overwrite?: boolean
   verbose?: boolean
 }
 

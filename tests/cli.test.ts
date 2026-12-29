@@ -464,6 +464,30 @@ process.exit(0)
     expect(accepted).toBe(0)
     expect(promptedPath).toBe(existing)
     expect(JSON.parse(await fs.readFile(existing, 'utf8'))).toEqual({ ok: true })
+
+    launched = false
+    const cancelledCheck = await runCli(
+      [
+        protocol,
+        '--robot-type',
+        'flex',
+        '--flex-python',
+        shim,
+        '--json-output',
+        existing,
+        '--check',
+      ],
+      createLogger({ write: () => {} }),
+      {
+        confirmOverwrite: async () => false,
+        launchAnalyzer: (python) => {
+          launched = true
+          return { command: process.execPath, argsPrefix: [python] }
+        },
+      },
+    )
+    expect(cancelledCheck).toBe(1)
+    expect(launched).toBe(false)
   })
 
   it('requires --overwrite for existing outputs in a non-interactive shell', async () => {

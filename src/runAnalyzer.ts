@@ -61,8 +61,7 @@ export function buildAnalyzerArgs(options: CliOptions, tempOutputs: TempOutputs)
   if (options.leaks) args.push('--leaks')
   if (options.leaksDebug) args.push('--leaks-debug')
 
-  const jsonTarget = tempOutputs.jsonStdout ? tempOutputs.jsonPath : options.jsonOutput
-  if (jsonTarget != null) args.push('--json-output', jsonTarget)
+  if (options.jsonOutput != null) args.push('--json-output', tempOutputs.jsonPath)
 
   args.push('--', ...options.inputs)
   return args
@@ -151,6 +150,37 @@ async function copyIfExists(filePath: string, io: AnalyzerIO): Promise<boolean> 
   }
 }
 
+async function fileExists(target: string): Promise<boolean> {
+  try {
+    await fs.access(target)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+async function publishOutput(
+  stagedPath: string,
+  targetPath: string,
+  overwriteAuthorized: boolean,
+): Promise<void> {
+  if (overwriteAuthorized) {
+    await fs.rename(stagedPath, targetPath)
+    return
+  }
+  try {
+    await fs.link(stagedPath, targetPath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error(
+        `出力先が既に存在します: ${targetPath}。上書きするには --overwrite を指定するか、別の出力先を指定してください`,
+      )
+    }
+    throw error
+  }
+}
+
 export async function runAnalyzer(
   python: AnalyzerExecutable,
   options: CliOptions,
@@ -159,23 +189,40 @@ export async function runAnalyzer(
 ): Promise<number> {
   validateAnalyzerOptions(options)
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'protocol-analyze-'))
-  const tempOutputs: TempOutputs = {
-    jsonStdout: options.jsonOutput === '-',
-    jsonPath: path.join(tempDir, 'analysis.json'),
-  }
+  let stagingDir: string | undefined
 
   try {
+    let stagedJsonPath = path.join(tempDir, 'analysis.json')
+    let targetPath: string | undefined
+    if (options.jsonOutput !== undefined && options.jsonOutput !== '-') {
+      targetPath = options.jsonOutput
+      stagingDir = await fs.mkdtemp(
+        path.join(path.dirname(targetPath), `.${path.basename(targetPath)}.tmp-`),
+      )
+      stagedJsonPath = path.join(stagingDir, 'analysis.json')
+    }
+    const tempOutputs: TempOutputs = {
+      jsonStdout: options.jsonOutput === '-',
+      jsonPath: stagedJsonPath,
+    }
     const args = buildAnalyzerArgs(options, tempOutputs)
     logger.debug(`exec: ${displayLaunch(python)} ${args.join(' ')}`)
     const code = await spawnAndPipeToStderr(python, args, io, options.leaksDebug === true)
-    const copiedJson = tempOutputs.jsonStdout ? await copyIfExists(tempOutputs.jsonPath, io) : false
-    if (code === 0 && tempOutputs.jsonStdout && !copiedJson) {
-      throw new Error(
-        'analyzer は成功しましたが --json-output - の JSON 出力が生成されませんでした',
-      )
+    if (tempOutputs.jsonStdout) {
+      const copiedJson = await copyIfExists(tempOutputs.jsonPath, io)
+      if (code === 0 && !copiedJson) {
+        throw new Error(
+          'analyzer は成功しましたが --json-output - の JSON 出力が生成されませんでした',
+        )
+      }
+    } else if (targetPath !== undefined && (await fileExists(stagedJsonPath))) {
+      await publishOutput(stagedJsonPath, targetPath, options.overwrite === true)
     }
     return code
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true })
+    if (stagingDir !== undefined) {
+      await fs.rm(stagingDir, { recursive: true, force: true })
+    }
   }
 }
