@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ANALYZERS } from '../src/analyzers.js'
-import { promptRobotProfile, runCli } from '../src/cli.js'
+import { promptOverwrite, promptRobotProfile, runCli } from '../src/cli.js'
 import type { CliDeps } from '../src/cli.js'
 import { createLogger } from '../src/logger.js'
 import { profileDirName, pythonBinary } from '../src/provision.js'
@@ -169,6 +169,35 @@ describe('promptRobotProfile', () => {
   })
 })
 
+describe('promptOverwrite', () => {
+  it('accepts yes and rejects no', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    output.resume()
+    const answer = promptOverwrite('/tmp/result.json', input, output)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    input.write('no\n')
+    await expect(answer).resolves.toBe(false)
+
+    const inputYes = new PassThrough()
+    const outputYes = new PassThrough()
+    outputYes.resume()
+    const answerYes = promptOverwrite('/tmp/result.json', inputYes, outputYes)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    inputYes.write('yes\n')
+    await expect(answerYes).resolves.toBe(true)
+  })
+
+  it('treats EOF as no', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    output.resume()
+    const answer = promptOverwrite('/tmp/result.json', input, output)
+    input.end()
+    await expect(answer).resolves.toBe(false)
+  })
+})
+
 describe('runCli analyze', () => {
   it('requires protocol inputs', async () => {
     await expect(runCli(['analyze', '--json-output', '-'])).rejects.toThrow(
@@ -178,9 +207,6 @@ describe('runCli analyze', () => {
 
   it('requires an output option or --check before detecting', async () => {
     await expect(runCli(['analyze', 'anything.py'])).rejects.toThrow(/--json-output/)
-    await expect(
-      runCli(['analyze', 'anything.py', '--json-output', '-', '--human-json-output', '-']),
-    ).rejects.toThrow(/同時に - にすることはできません/)
   })
 
   it('rejects invalid --robot-type values', async () => {
@@ -302,6 +328,218 @@ process.exit(0)
 
     expect(code).toBe(0)
     expect(observedPython).toBe(path.resolve(shim))
+  })
+
+  it('derives default output paths from the input file name', async () => {
+    const dir = await makeTempDir()
+    const protocol = await writeFile(dir, 'BCAproteinassay.py', flexProtocol)
+    const shim = await createShim(
+      dir,
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+const index = args.indexOf('--json-output')
+if (index !== -1) fs.writeFileSync(args[index + 1], JSON.stringify({ result: { errors: [] } }))
+process.exit(0)
+`,
+    )
+    captureOutput().mock()
+    const logger = createLogger({ write: () => {} })
+
+    expect(
+      await runCli(
+        [protocol, '--robot-type', 'flex', '--flex-python', shim, '--json-output'],
+        logger,
+        nodeShimDeps(),
+      ),
+    ).toBe(0)
+    const jsonPath = path.join(dir, 'BCAproteinassay.analysis.json')
+    expect(JSON.parse(await fs.readFile(jsonPath, 'utf8'))).toEqual({ result: { errors: [] } })
+
+    let confirmedPath: string | undefined
+    const declined = await runCli(
+      [protocol, '--robot-type', 'flex', '--flex-python', shim, '--json-output'],
+      logger,
+      {
+        ...nodeShimDeps(),
+        confirmOverwrite: async (filePath) => {
+          confirmedPath = filePath
+          return false
+        },
+      },
+    )
+    expect(declined).toBe(0)
+    expect(confirmedPath).toBe(jsonPath)
+  })
+
+  it('accepts a bare output flag followed by another option', async () => {
+    const dir = await makeTempDir()
+    const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
+    const shim = await createShim(
+      dir,
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+const index = args.indexOf('--json-output')
+if (index !== -1) fs.writeFileSync(args[index + 1], JSON.stringify({ checked: true }))
+process.exit(0)
+`,
+    )
+    captureOutput().mock()
+
+    const code = await runCli(
+      [protocol, '--json-output', '--check', '--robot-type', 'flex', '--flex-python', shim],
+      createLogger({ write: () => {} }),
+      nodeShimDeps(),
+    )
+
+    expect(code).toBe(0)
+    const outPath = path.join(dir, 'protocol.analysis.json')
+    expect(JSON.parse(await fs.readFile(outPath, 'utf8'))).toEqual({ checked: true })
+  })
+
+  it('requires a single file input for default output names', async () => {
+    const dir = await makeTempDir()
+    const first = await writeFile(dir, 'a.py', flexProtocol)
+    const second = await writeFile(dir, 'b.py', flexProtocol)
+    const shim = await createShim(dir, 'process.exit(0)')
+    captureOutput().mock()
+
+    await expect(
+      runCli(
+        [first, second, '--robot-type', 'flex', '--flex-python', shim, '--json-output'],
+        createLogger({ write: () => {} }),
+        nodeShimDeps(),
+      ),
+    ).rejects.toThrow(/入力ファイルを 1 つにしてください/)
+  })
+
+  it('asks before overwriting an existing output file', async () => {
+    const dir = await makeTempDir()
+    const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
+    const existing = path.join(dir, 'result.json')
+    await fs.writeFile(existing, 'OLD')
+    const shim = await createShim(
+      dir,
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+fs.writeFileSync(args[args.indexOf('--json-output') + 1], JSON.stringify({ ok: true }))
+process.exit(0)
+`,
+    )
+    captureOutput().mock()
+    let promptedPath: string | undefined
+    let launched = false
+    const declined = await runCli(
+      [protocol, '--robot-type', 'flex', '--flex-python', shim, '--json-output', existing],
+      createLogger({ write: () => {} }),
+      {
+        confirmOverwrite: async (filePath) => {
+          promptedPath = filePath
+          return false
+        },
+        launchAnalyzer: (python) => {
+          launched = true
+          return { command: process.execPath, argsPrefix: [python] }
+        },
+      },
+    )
+    expect(declined).toBe(0)
+    expect(promptedPath).toBe(existing)
+    expect(launched).toBe(false)
+    expect(await fs.readFile(existing, 'utf8')).toBe('OLD')
+
+    const accepted = await runCli(
+      [protocol, '--robot-type', 'flex', '--flex-python', shim, '--json-output', existing],
+      createLogger({ write: () => {} }),
+      {
+        ...nodeShimDeps(),
+        confirmOverwrite: async (filePath) => {
+          promptedPath = filePath
+          return true
+        },
+      },
+    )
+    expect(accepted).toBe(0)
+    expect(promptedPath).toBe(existing)
+    expect(JSON.parse(await fs.readFile(existing, 'utf8'))).toEqual({ ok: true })
+
+    launched = false
+    const cancelledCheck = await runCli(
+      [
+        protocol,
+        '--robot-type',
+        'flex',
+        '--flex-python',
+        shim,
+        '--json-output',
+        existing,
+        '--check',
+      ],
+      createLogger({ write: () => {} }),
+      {
+        confirmOverwrite: async () => false,
+        launchAnalyzer: (python) => {
+          launched = true
+          return { command: process.execPath, argsPrefix: [python] }
+        },
+      },
+    )
+    expect(cancelledCheck).toBe(1)
+    expect(launched).toBe(false)
+  })
+
+  it('requires --overwrite for existing outputs in a non-interactive shell', async () => {
+    const dir = await makeTempDir()
+    const protocol = await writeFile(dir, 'protocol.py', flexProtocol)
+    const existing = path.join(dir, 'result.json')
+    await fs.writeFile(existing, 'OLD')
+    const shim = await createShim(
+      dir,
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+fs.writeFileSync(args[args.indexOf('--json-output') + 1], JSON.stringify({ ok: true }))
+process.exit(0)
+`,
+    )
+    captureOutput().mock()
+    const original = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
+    Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true })
+    try {
+      await expect(
+        runCli(
+          [protocol, '--robot-type', 'flex', '--flex-python', shim, '--json-output', existing],
+          createLogger({ write: () => {} }),
+          nodeShimDeps(),
+        ),
+      ).rejects.toThrow(/--overwrite/)
+      expect(await fs.readFile(existing, 'utf8')).toBe('OLD')
+
+      const code = await runCli(
+        [
+          protocol,
+          '--robot-type',
+          'flex',
+          '--flex-python',
+          shim,
+          '--json-output',
+          existing,
+          '--overwrite',
+        ],
+        createLogger({ write: () => {} }),
+        nodeShimDeps(),
+      )
+      expect(code).toBe(0)
+      expect(JSON.parse(await fs.readFile(existing, 'utf8'))).toEqual({ ok: true })
+    } finally {
+      if (original != null) {
+        Object.defineProperty(process.stdin, 'isTTY', original)
+      } else {
+        delete (process.stdin as unknown as Record<string, unknown>)['isTTY']
+      }
+    }
   })
 
   it('analyzes an OT-2 python protocol and logs selection in verbose mode', async () => {

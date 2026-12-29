@@ -7,9 +7,7 @@ import type { CliOptions } from './types.js'
 
 export interface TempOutputs {
   jsonStdout: boolean
-  humanStdout: boolean
   jsonPath: string
-  humanPath: string
 }
 
 export interface AnalyzerIO {
@@ -47,11 +45,8 @@ const defaultIO: AnalyzerIO = {
 }
 
 export function validateAnalyzerOptions(options: CliOptions): void {
-  if (options.jsonOutput === '-' && options.humanJsonOutput === '-') {
-    throw new Error('--json-output と --human-json-output を同時に - にすることはできません')
-  }
-  if (options.jsonOutput == null && options.humanJsonOutput == null && !options.check) {
-    throw new Error('--json-output、--human-json-output、または --check を指定してください')
+  if (options.jsonOutput == null && !options.check) {
+    throw new Error('--json-output または --check を指定してください')
   }
 }
 
@@ -66,11 +61,7 @@ export function buildAnalyzerArgs(options: CliOptions, tempOutputs: TempOutputs)
   if (options.leaks) args.push('--leaks')
   if (options.leaksDebug) args.push('--leaks-debug')
 
-  const jsonTarget = tempOutputs.jsonStdout ? tempOutputs.jsonPath : options.jsonOutput
-  if (jsonTarget != null) args.push('--json-output', jsonTarget)
-
-  const humanTarget = tempOutputs.humanStdout ? tempOutputs.humanPath : options.humanJsonOutput
-  if (humanTarget != null) args.push('--human-json-output', humanTarget)
+  if (options.jsonOutput != null) args.push('--json-output', tempOutputs.jsonPath)
 
   args.push('--', ...options.inputs)
   return args
@@ -159,6 +150,37 @@ async function copyIfExists(filePath: string, io: AnalyzerIO): Promise<boolean> 
   }
 }
 
+async function fileExists(target: string): Promise<boolean> {
+  try {
+    await fs.access(target)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+async function publishOutput(
+  stagedPath: string,
+  targetPath: string,
+  overwriteAuthorized: boolean,
+): Promise<void> {
+  if (overwriteAuthorized) {
+    await fs.rename(stagedPath, targetPath)
+    return
+  }
+  try {
+    await fs.link(stagedPath, targetPath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error(
+        `出力先が既に存在します: ${targetPath}。上書きするには --overwrite を指定するか、別の出力先を指定してください`,
+      )
+    }
+    throw error
+  }
+}
+
 export async function runAnalyzer(
   python: AnalyzerExecutable,
   options: CliOptions,
@@ -167,35 +189,40 @@ export async function runAnalyzer(
 ): Promise<number> {
   validateAnalyzerOptions(options)
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'protocol-analyze-'))
-  const tempOutputs: TempOutputs = {
-    jsonStdout: options.jsonOutput === '-',
-    humanStdout: options.humanJsonOutput === '-',
-    jsonPath: path.join(tempDir, 'analysis.json'),
-    humanPath: path.join(tempDir, 'analysis.human.json'),
-  }
+  let stagingDir: string | undefined
 
   try {
+    let stagedJsonPath = path.join(tempDir, 'analysis.json')
+    let targetPath: string | undefined
+    if (options.jsonOutput !== undefined && options.jsonOutput !== '-') {
+      targetPath = options.jsonOutput
+      stagingDir = await fs.mkdtemp(
+        path.join(path.dirname(targetPath), `.${path.basename(targetPath)}.tmp-`),
+      )
+      stagedJsonPath = path.join(stagingDir, 'analysis.json')
+    }
+    const tempOutputs: TempOutputs = {
+      jsonStdout: options.jsonOutput === '-',
+      jsonPath: stagedJsonPath,
+    }
     const args = buildAnalyzerArgs(options, tempOutputs)
     logger.debug(`exec: ${displayLaunch(python)} ${args.join(' ')}`)
     const code = await spawnAndPipeToStderr(python, args, io, options.leaksDebug === true)
-    const copiedJson = tempOutputs.jsonStdout ? await copyIfExists(tempOutputs.jsonPath, io) : false
-    const copiedHuman = tempOutputs.humanStdout
-      ? await copyIfExists(tempOutputs.humanPath, io)
-      : false
-    if (code === 0) {
-      if (tempOutputs.jsonStdout && !copiedJson) {
+    if (tempOutputs.jsonStdout) {
+      const copiedJson = await copyIfExists(tempOutputs.jsonPath, io)
+      if (code === 0 && !copiedJson) {
         throw new Error(
           'analyzer は成功しましたが --json-output - の JSON 出力が生成されませんでした',
         )
       }
-      if (tempOutputs.humanStdout && !copiedHuman) {
-        throw new Error(
-          'analyzer は成功しましたが --human-json-output - の JSON 出力が生成されませんでした',
-        )
-      }
+    } else if (targetPath !== undefined && (await fileExists(stagedJsonPath))) {
+      await publishOutput(stagedJsonPath, targetPath, options.overwrite === true)
     }
     return code
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true })
+    if (stagingDir !== undefined) {
+      await fs.rm(stagingDir, { recursive: true, force: true })
+    }
   }
 }

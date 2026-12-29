@@ -34,6 +34,9 @@ protocol-analyze analyze protocol.py --json-output -
 protocol-analyze analyze protocol.py --robot-type ot2 --json-output result.json
 protocol-analyze analyze protocol.py --robot-type ot2 --check
 
+# Omit the output value to write next to the input file: protocol.analysis.json
+protocol-analyze analyze protocol.py --robot-type flex --json-output
+
 # Zip bundles and other inputs also use the selected analyzer
 protocol-analyze analyze bundle.zip --robot-type flex --json-output -
 
@@ -54,15 +57,17 @@ protocol-analyze env clean --profile ot2 --yes
 
 | Option | Description |
 |---|---|
-| `--json-output <path \| ->` | Destination for the analysis JSON (`-` for stdout) |
-| `--human-json-output <path \| ->` | Destination for the human-readable JSON |
+| `--json-output [path \| -]` | Machine-readable analysis JSON. With no value, writes `<input>.analysis.json` next to the input (`-` for stdout) |
 | `--check` | Validate the analysis result |
 | `--rtp-values <path>` / `--rtp-files <path>` | Forwarded to the Python CLI |
 | `--log-output <path>` / `--log-level <level>` | Forwarded to the Python CLI |
 | `--leaks` / `--leaks-debug` | Forwarded to the Python CLI |
 | `--robot-type ot2\|flex` | Analyzer profile. Prompted in a terminal when omitted; required in non-interactive shells |
 | `--flex-python <path>` / `--ot2-python <path>` | Use the specified Python executable |
+| `--overwrite` | Overwrite existing output files without prompting |
 | `--verbose` | Write wrapper diagnostics to stderr |
+
+Default output names can only be derived when there is a single file input. If an output file already exists, the CLI asks before overwriting in a terminal; in a non-interactive shell, pass `--overwrite` or choose another path.
 
 Wrapper-specific errors (`uv` missing, environment build failure, missing `--robot-type` in a non-interactive shell, etc.) exit with code `2`. The analyzer's exit code is returned as-is.
 

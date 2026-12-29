@@ -79,24 +79,13 @@ describe('validateAnalyzerOptions', () => {
     expect(() => validateAnalyzerOptions(baseOptions({ check: true }))).not.toThrow()
     expect(() => validateAnalyzerOptions(baseOptions({ jsonOutput: 'out.json' }))).not.toThrow()
   })
-
-  it('rejects using stdout for both json outputs', () => {
-    expect(() =>
-      validateAnalyzerOptions(baseOptions({ jsonOutput: '-', humanJsonOutput: '-' })),
-    ).toThrow(/同時に - にすることはできません/)
-    expect(() =>
-      validateAnalyzerOptions(baseOptions({ jsonOutput: '-', humanJsonOutput: 'human.json' })),
-    ).not.toThrow()
-  })
 })
 
 describe('buildAnalyzerArgs', () => {
   it('forwards analyzer options and temp output paths', () => {
     const temp: TempOutputs = {
       jsonStdout: true,
-      humanStdout: true,
       jsonPath: '/tmp/analysis.json',
-      humanPath: '/tmp/analysis.human.json',
     }
     const args = buildAnalyzerArgs(
       baseOptions({
@@ -109,7 +98,6 @@ describe('buildAnalyzerArgs', () => {
         leaks: true,
         leaksDebug: true,
         jsonOutput: '-',
-        humanJsonOutput: '-',
       }),
       temp,
     )
@@ -130,32 +118,23 @@ describe('buildAnalyzerArgs', () => {
       '--leaks-debug',
       '--json-output',
       '/tmp/analysis.json',
-      '--human-json-output',
-      '/tmp/analysis.human.json',
       '--',
       'a.py',
       'b.json',
     ])
   })
 
-  it('passes explicit output file paths through untouched', () => {
-    const args = buildAnalyzerArgs(
-      baseOptions({ jsonOutput: 'out.json', humanJsonOutput: 'human.json' }),
-      {
-        jsonStdout: false,
-        humanStdout: false,
-        jsonPath: '/tmp/unused.json',
-        humanPath: '/tmp/unused.human.json',
-      },
-    )
+  it('passes the staged output path to python', () => {
+    const args = buildAnalyzerArgs(baseOptions({ jsonOutput: 'out.json' }), {
+      jsonStdout: false,
+      jsonPath: '/tmp/staged.json',
+    })
     expect(args).toEqual([
       '-m',
       'opentrons.cli',
       'analyze',
       '--json-output',
-      'out.json',
-      '--human-json-output',
-      'human.json',
+      '/tmp/staged.json',
       '--',
       'protocol.py',
     ])
@@ -164,9 +143,7 @@ describe('buildAnalyzerArgs', () => {
   it('omits output flags when only --check is requested', () => {
     const args = buildAnalyzerArgs(baseOptions({ check: true }), {
       jsonStdout: false,
-      humanStdout: false,
       jsonPath: '/tmp/unused.json',
-      humanPath: '/tmp/unused.human.json',
     })
     expect(args).toEqual(['-m', 'opentrons.cli', 'analyze', '--check', '--', 'protocol.py'])
   })
@@ -174,9 +151,7 @@ describe('buildAnalyzerArgs', () => {
   it('terminates options before forwarding option-like input paths', () => {
     const args = buildAnalyzerArgs(baseOptions({ check: true, inputs: ['--protocol.py'] }), {
       jsonStdout: false,
-      humanStdout: false,
       jsonPath: '/tmp/unused.json',
-      humanPath: '/tmp/unused.human.json',
     })
     expect(args.slice(-2)).toEqual(['--', '--protocol.py'])
   })
@@ -224,31 +199,6 @@ process.exit(0)
     expect(outDirLine).toBeDefined()
     const tempDir = outDirLine!.slice('OUT_DIR='.length)
     await expect(fs.access(tempDir)).rejects.toThrow(/ENOENT/)
-  })
-
-  it('writes human json to stdout when requested with -', async () => {
-    const dir = await makeTempDir()
-    const shim = await createShim(
-      dir,
-      'fake-python.cjs',
-      `
-const fs = require('node:fs')
-const args = process.argv.slice(2)
-const humanIndex = args.indexOf('--human-json-output')
-fs.writeFileSync(args[humanIndex + 1], JSON.stringify({ result: { human: true } }))
-process.exit(0)
-`,
-    )
-    const captured = captureIO()
-    const code = await runAnalyzer(
-      shim,
-      baseOptions({ humanJsonOutput: '-' }),
-      silentLogger(),
-      captured.io,
-    )
-
-    expect(code).toBe(0)
-    expect(captured.stdout()).toBe('{"result":{"human":true}}')
   })
 
   it('emits json to stdout even when --check exits non-zero with a result file', async () => {
@@ -361,6 +311,66 @@ process.exit(0)
     await expect(
       runAnalyzer(shim, baseOptions({ jsonOutput: '-' }), silentLogger(), captured.io),
     ).rejects.toThrow(/JSON 出力が生成されませんでした/)
+  })
+
+  it('does not clobber an existing output unless overwrite was authorized', async () => {
+    const dir = await makeTempDir()
+    const target = path.join(dir, 'out.json')
+    await fs.writeFile(target, 'ORIGINAL')
+    const shim = await createShim(
+      dir,
+      'fake-python.cjs',
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+fs.writeFileSync(args[args.indexOf('--json-output') + 1], JSON.stringify({ ok: true }))
+process.exit(0)
+`,
+    )
+    const captured = captureIO()
+    await expect(
+      runAnalyzer(shim, baseOptions({ jsonOutput: target }), silentLogger(), captured.io),
+    ).rejects.toThrow(/既に存在します/)
+    expect(await fs.readFile(target, 'utf8')).toBe('ORIGINAL')
+
+    const code = await runAnalyzer(
+      shim,
+      baseOptions({ jsonOutput: target, overwrite: true }),
+      silentLogger(),
+      captured.io,
+    )
+    expect(code).toBe(0)
+    expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual({ ok: true })
+  })
+
+  it('publishes new outputs atomically when two runs race', async () => {
+    const dir = await makeTempDir()
+    const target = path.join(dir, 'out.json')
+    const shim = await createShim(
+      dir,
+      'fake-python.cjs',
+      `
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+const outPath = args[args.indexOf('--json-output') + 1]
+setTimeout(() => {
+  fs.writeFileSync(outPath, JSON.stringify({ ok: true }))
+  process.exit(0)
+}, 30)
+`,
+    )
+    const results = await Promise.allSettled([
+      runAnalyzer(shim, baseOptions({ jsonOutput: target }), silentLogger(), captureIO().io),
+      runAnalyzer(shim, baseOptions({ jsonOutput: target }), silentLogger(), captureIO().io),
+    ])
+    const fulfilled = results.filter((result) => result.status === 'fulfilled')
+    const rejected = results.filter((result) => result.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    expect((rejected[0] as PromiseRejectedResult).reason.message).toMatch(/既に存在します/)
+    expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual({ ok: true })
+    const entries = await fs.readdir(dir)
+    expect(entries.filter((name) => name.includes('.out.json.tmp-'))).toEqual([])
   })
 
   it('rejects when the python executable cannot be started', async () => {

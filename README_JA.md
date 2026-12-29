@@ -34,6 +34,9 @@ protocol-analyze analyze protocol.py --json-output -
 protocol-analyze analyze protocol.py --robot-type ot2 --json-output result.json
 protocol-analyze analyze protocol.py --robot-type ot2 --check
 
+# 出力値を省略すると入力ファイルの隣に protocol.analysis.json を出力する
+protocol-analyze analyze protocol.py --robot-type flex --json-output
+
 # zip バンドルなども選択した analyzer で解析する
 protocol-analyze analyze bundle.zip --robot-type flex --json-output -
 
@@ -54,15 +57,17 @@ protocol-analyze env clean --profile ot2 --yes
 
 | オプション | 説明 |
 |---|---|
-| `--json-output <path \| ->` | analysis JSON の出力先（`-` で stdout） |
-| `--human-json-output <path \| ->` | human-readable JSON の出力先 |
+| `--json-output [path \| -]` | 機械可読な analysis JSON。値を省略すると入力ファイルの隣に `<input>.analysis.json` を出力（`-` で stdout） |
 | `--check` | 解析結果を検証する |
 | `--rtp-values <path>` / `--rtp-files <path>` | Python CLI へそのまま転送 |
 | `--log-output <path>` / `--log-level <level>` | Python CLI へそのまま転送 |
 | `--leaks` / `--leaks-debug` | Python CLI へそのまま転送 |
 | `--robot-type ot2\|flex` | analyzer のプロファイル。省略時は端末で対話選択し、非対話環境では必須 |
 | `--flex-python <path>` / `--ot2-python <path>` | 指定した Python 実行ファイルを使う |
+| `--overwrite` | 既存の出力ファイルを確認なしで上書きする |
 | `--verbose` | ラッパー自身の診断ログを stderr に出す |
+
+既定の出力名は単一ファイル入力の場合だけ利用できます。出力先が既に存在する場合は端末で上書き確認を行い、非対話環境では `--overwrite` を指定するか別の出力先を指定してください。
 
 ラッパー固有のエラー（`uv` 不在、環境構築失敗、非対話環境での `--robot-type` 未指定など）は終了コード `2` で返します。analyzer の終了コードはそのまま返します。
 
