@@ -10,7 +10,6 @@ export interface AnalyzerSpec {
 export interface CliOptions {
   inputs: string[]
   jsonOutput?: string
-  humanJsonOutput?: string
   check: boolean
   rtpValues?: string
   rtpFiles?: string

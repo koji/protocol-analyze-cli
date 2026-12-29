@@ -73,7 +73,6 @@ export interface AnalyzerSpec {
 export interface CliOptions {
   inputs: string[]
   jsonOutput?: string
-  humanJsonOutput?: string
   check: boolean
   rtpValues?: string
   rtpFiles?: string
@@ -299,28 +298,20 @@ function buildAnalyzerArgs(options: CliOptions, tempOutputs: TempOutputs): strin
     args.push('--json-output', options.jsonOutput)
   }
 
-  if (tempOutputs.humanStdout) {
-    args.push('--human-json-output', tempOutputs.humanPath)
-  } else if (options.humanJsonOutput != null) {
-    args.push('--human-json-output', options.humanJsonOutput)
-  }
-
   return args
 }
 ```
 
 ### 7.2 stdout 混入対策
 
-Python プロトコルの `print()` が stdout に出るため、`--json-output=-` / `--human-json-output=-` のときは一時ファイルに書かせる。
+Python プロトコルの `print()` が stdout に出るため、`--json-output=-` のときは一時ファイルに書かせる。
 
 - 子プロセスの stdout / stderr は両方 CLI の stderr に転送する
 - Python には一時ファイルのパスを `--json-output` として渡す
 - 子プロセス終了後、成功していれば一時ファイルの内容を CLI の stdout に書き出す
-- `--json-output` / `--human-json-output` が通常のファイルパスなら、そのまま Python に書かせる
-- `--json-output` は機械可読なコンパクト JSON、`--human-json-output` は同じ解析結果を 2 スペースインデントで整形した JSON を出力する
-- `--json-output` / `--human-json-output` を値なしで指定した場合は、単一ファイル入力の名前から `<input>.analysis.json` / `<input>.human.json` を生成する。複数入力やディレクトリ入力では明示パスを要求する
+- `--json-output` が通常のファイルパスなら、そのまま Python に書かせる
+- `--json-output` を値なしで指定した場合は、単一ファイル入力の名前から `<input>.analysis.json` を生成する。複数入力やディレクトリ入力では明示パスを要求する
 - 出力先が既に存在する場合は端末で上書き確認を行い、非対話環境では `--overwrite` が必要
-- 両方の出力先が `-` の場合は、事前にエラーにする（両方の JSON が連結されて壊れるため）
 - 出力オプションがなく `--check` もない場合は、Python CLI と同じく引数エラーにする
 
 ### 7.3 子プロセス実行
@@ -334,9 +325,7 @@ export async function runAnalyzer(
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'protocol-analyze-'))
   const tempOutputs: TempOutputs = {
     jsonStdout: options.jsonOutput === '-',
-    humanStdout: options.humanJsonOutput === '-',
     jsonPath: path.join(tempDir, 'analysis.json'),
-    humanPath: path.join(tempDir, 'analysis.human.json'),
   }
 
   try {
@@ -346,9 +335,6 @@ export async function runAnalyzer(
     if (code === 0 || options.jsonOutput === '-') {
       if (tempOutputs.jsonStdout && (await fileExists(tempOutputs.jsonPath))) {
         process.stdout.write(await fs.readFile(tempOutputs.jsonPath))
-      }
-      if (tempOutputs.humanStdout && (await fileExists(tempOutputs.humanPath))) {
-        process.stdout.write(await fs.readFile(tempOutputs.humanPath))
       }
     }
     return code

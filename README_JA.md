@@ -34,9 +34,8 @@ protocol-analyze analyze protocol.py --json-output -
 protocol-analyze analyze protocol.py --robot-type ot2 --json-output result.json
 protocol-analyze analyze protocol.py --robot-type ot2 --check
 
-# 出力値を省略すると入力ファイルの隣に出力する
-# protocol.analysis.json（機械可読）または protocol.human.json（整形済み）
-protocol-analyze analyze protocol.py --robot-type flex --human-json-output
+# 出力値を省略すると入力ファイルの隣に protocol.analysis.json を出力する
+protocol-analyze analyze protocol.py --robot-type flex --json-output
 
 # zip バンドルなども選択した analyzer で解析する
 protocol-analyze analyze bundle.zip --robot-type flex --json-output -
@@ -59,7 +58,6 @@ protocol-analyze env clean --profile ot2 --yes
 | オプション | 説明 |
 |---|---|
 | `--json-output [path \| -]` | 機械可読な analysis JSON。値を省略すると入力ファイルの隣に `<input>.analysis.json` を出力（`-` で stdout） |
-| `--human-json-output [path \| -]` | 同じ解析結果を人間向けに整形した JSON（2 スペースインデント）。値を省略すると `<input>.human.json` を出力（`-` で stdout） |
 | `--check` | 解析結果を検証する |
 | `--rtp-values <path>` / `--rtp-files <path>` | Python CLI へそのまま転送 |
 | `--log-output <path>` / `--log-level <level>` | Python CLI へそのまま転送 |

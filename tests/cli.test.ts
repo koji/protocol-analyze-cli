@@ -207,9 +207,6 @@ describe('runCli analyze', () => {
 
   it('requires an output option or --check before detecting', async () => {
     await expect(runCli(['analyze', 'anything.py'])).rejects.toThrow(/--json-output/)
-    await expect(
-      runCli(['analyze', 'anything.py', '--json-output', '-', '--human-json-output', '-']),
-    ).rejects.toThrow(/同時に - にすることはできません/)
   })
 
   it('rejects invalid --robot-type values', async () => {
@@ -341,14 +338,8 @@ process.exit(0)
       `
 const fs = require('node:fs')
 const args = process.argv.slice(2)
-const getArg = (name) => {
-  const index = args.indexOf(name)
-  return index === -1 ? undefined : args[index + 1]
-}
-const jsonOut = getArg('--json-output')
-if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ result: { errors: [] } }))
-const humanOut = getArg('--human-json-output')
-if (humanOut) fs.writeFileSync(humanOut, JSON.stringify({ human: true }))
+const index = args.indexOf('--json-output')
+if (index !== -1) fs.writeFileSync(args[index + 1], JSON.stringify({ result: { errors: [] } }))
 process.exit(0)
 `,
     )
@@ -364,16 +355,6 @@ process.exit(0)
     ).toBe(0)
     const jsonPath = path.join(dir, 'BCAproteinassay.analysis.json')
     expect(JSON.parse(await fs.readFile(jsonPath, 'utf8'))).toEqual({ result: { errors: [] } })
-
-    expect(
-      await runCli(
-        [protocol, '--robot-type', 'flex', '--flex-python', shim, '--human-json-output'],
-        logger,
-        nodeShimDeps(),
-      ),
-    ).toBe(0)
-    const humanPath = path.join(dir, 'BCAproteinassay.human.json')
-    expect(JSON.parse(await fs.readFile(humanPath, 'utf8'))).toEqual({ human: true })
 
     let confirmedPath: string | undefined
     const declined = await runCli(

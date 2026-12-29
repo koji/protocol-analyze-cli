@@ -7,9 +7,7 @@ import type { CliOptions } from './types.js'
 
 export interface TempOutputs {
   jsonStdout: boolean
-  humanStdout: boolean
   jsonPath: string
-  humanPath: string
 }
 
 export interface AnalyzerIO {
@@ -47,11 +45,8 @@ const defaultIO: AnalyzerIO = {
 }
 
 export function validateAnalyzerOptions(options: CliOptions): void {
-  if (options.jsonOutput === '-' && options.humanJsonOutput === '-') {
-    throw new Error('--json-output と --human-json-output を同時に - にすることはできません')
-  }
-  if (options.jsonOutput == null && options.humanJsonOutput == null && !options.check) {
-    throw new Error('--json-output、--human-json-output、または --check を指定してください')
+  if (options.jsonOutput == null && !options.check) {
+    throw new Error('--json-output または --check を指定してください')
   }
 }
 
@@ -68,9 +63,6 @@ export function buildAnalyzerArgs(options: CliOptions, tempOutputs: TempOutputs)
 
   const jsonTarget = tempOutputs.jsonStdout ? tempOutputs.jsonPath : options.jsonOutput
   if (jsonTarget != null) args.push('--json-output', jsonTarget)
-
-  const humanTarget = tempOutputs.humanStdout ? tempOutputs.humanPath : options.humanJsonOutput
-  if (humanTarget != null) args.push('--human-json-output', humanTarget)
 
   args.push('--', ...options.inputs)
   return args
@@ -169,9 +161,7 @@ export async function runAnalyzer(
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'protocol-analyze-'))
   const tempOutputs: TempOutputs = {
     jsonStdout: options.jsonOutput === '-',
-    humanStdout: options.humanJsonOutput === '-',
     jsonPath: path.join(tempDir, 'analysis.json'),
-    humanPath: path.join(tempDir, 'analysis.human.json'),
   }
 
   try {
@@ -179,20 +169,10 @@ export async function runAnalyzer(
     logger.debug(`exec: ${displayLaunch(python)} ${args.join(' ')}`)
     const code = await spawnAndPipeToStderr(python, args, io, options.leaksDebug === true)
     const copiedJson = tempOutputs.jsonStdout ? await copyIfExists(tempOutputs.jsonPath, io) : false
-    const copiedHuman = tempOutputs.humanStdout
-      ? await copyIfExists(tempOutputs.humanPath, io)
-      : false
-    if (code === 0) {
-      if (tempOutputs.jsonStdout && !copiedJson) {
-        throw new Error(
-          'analyzer は成功しましたが --json-output - の JSON 出力が生成されませんでした',
-        )
-      }
-      if (tempOutputs.humanStdout && !copiedHuman) {
-        throw new Error(
-          'analyzer は成功しましたが --human-json-output - の JSON 出力が生成されませんでした',
-        )
-      }
+    if (code === 0 && tempOutputs.jsonStdout && !copiedJson) {
+      throw new Error(
+        'analyzer は成功しましたが --json-output - の JSON 出力が生成されませんでした',
+      )
     }
     return code
   } finally {

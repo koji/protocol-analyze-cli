@@ -34,9 +34,8 @@ protocol-analyze analyze protocol.py --json-output -
 protocol-analyze analyze protocol.py --robot-type ot2 --json-output result.json
 protocol-analyze analyze protocol.py --robot-type ot2 --check
 
-# Omit the output value to write next to the input file:
-# protocol.analysis.json (machine-readable) or protocol.human.json (pretty-printed)
-protocol-analyze analyze protocol.py --robot-type flex --human-json-output
+# Omit the output value to write next to the input file: protocol.analysis.json
+protocol-analyze analyze protocol.py --robot-type flex --json-output
 
 # Zip bundles and other inputs also use the selected analyzer
 protocol-analyze analyze bundle.zip --robot-type flex --json-output -
@@ -59,7 +58,6 @@ protocol-analyze env clean --profile ot2 --yes
 | Option | Description |
 |---|---|
 | `--json-output [path \| -]` | Machine-readable analysis JSON. With no value, writes `<input>.analysis.json` next to the input (`-` for stdout) |
-| `--human-json-output [path \| -]` | Same analysis result pretty-printed for humans (2-space indented JSON). With no value, writes `<input>.human.json` next to the input (`-` for stdout) |
 | `--check` | Validate the analysis result |
 | `--rtp-values <path>` / `--rtp-files <path>` | Forwarded to the Python CLI |
 | `--log-output <path>` / `--log-level <level>` | Forwarded to the Python CLI |

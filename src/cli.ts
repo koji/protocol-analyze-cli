@@ -28,7 +28,6 @@ import type { CliOptions, RobotProfile } from './types.js'
 
 interface AnalyzeValues {
   'json-output': string | undefined
-  'human-json-output': string | undefined
   check: boolean
   'rtp-values': string | undefined
   'rtp-files': string | undefined
@@ -58,7 +57,7 @@ export interface CliDeps {
 }
 
 const DEFAULT_OUTPUT_SENTINEL = '\u0000__protocol_analyze_default_output__'
-const OUTPUT_OPTION_NAMES = new Set(['--json-output', '--human-json-output'])
+const OUTPUT_OPTION_NAMES = new Set(['--json-output'])
 
 const COMMON_OPTIONS = {
   verbose: { type: 'boolean', default: false },
@@ -67,7 +66,6 @@ const COMMON_OPTIONS = {
 const ANALYZE_OPTIONS = {
   ...COMMON_OPTIONS,
   'json-output': { type: 'string' },
-  'human-json-output': { type: 'string' },
   check: { type: 'boolean', default: false },
   'rtp-values': { type: 'string' },
   'rtp-files': { type: 'string' },
@@ -97,7 +95,6 @@ Commands:
 
 Analyze options:
   --json-output [path | -]        Write machine-readable JSON (default: <input>.analysis.json)
-  --human-json-output [path | -]  Write human-readable JSON (default: <input>.human.json)
   --check                         Validate the analysis result
   --rtp-values <path>             Forwarded to the Python CLI
   --rtp-files <path>              Forwarded to the Python CLI
@@ -254,26 +251,18 @@ function deriveOutputPath(inputPath: string, suffix: string): string {
 async function resolveDefaultOutputs(
   positionals: string[],
   values: AnalyzeValues,
-): Promise<{ jsonOutput?: string; humanJsonOutput?: string }> {
+): Promise<{ jsonOutput?: string }> {
   const wantsJson = values['json-output'] === DEFAULT_OUTPUT_SENTINEL
-  const wantsHuman = values['human-json-output'] === DEFAULT_OUTPUT_SENTINEL
-  if (!wantsJson && !wantsHuman) return {}
+  if (!wantsJson) return {}
   if (positionals.length !== 1) {
-    throw new Error(
-      '--json-output / --human-json-output を値なしで指定する場合は入力ファイルを 1 つにしてください',
-    )
+    throw new Error('--json-output を値なしで指定する場合は入力ファイルを 1 つにしてください')
   }
   const input = positionals[0]!
   const stat = await fs.promises.stat(input)
   if (stat.isDirectory()) {
-    throw new Error(
-      'ディレクトリ入力では --json-output / --human-json-output にパスを指定してください',
-    )
+    throw new Error('ディレクトリ入力では --json-output にパスを指定してください')
   }
-  return {
-    ...(wantsJson ? { jsonOutput: deriveOutputPath(input, '.analysis.json') } : {}),
-    ...(wantsHuman ? { humanJsonOutput: deriveOutputPath(input, '.human.json') } : {}),
-  }
+  return { jsonOutput: deriveOutputPath(input, '.analysis.json') }
 }
 
 async function outputFileExists(target: string): Promise<boolean> {
@@ -292,32 +281,25 @@ async function confirmOverwrites(
   deps: CliDeps,
   log: Logger,
 ): Promise<boolean> {
-  const targets = [
-    ...new Set(
-      [options.jsonOutput, options.humanJsonOutput].filter(
-        (target): target is string => target !== undefined && target !== '-',
-      ),
-    ),
-  ]
-  for (const target of targets) {
-    if (overwrite) continue
-    if (!(await outputFileExists(target))) continue
-    if (deps.confirmOverwrite !== undefined) {
-      if (!(await deps.confirmOverwrite(target))) {
-        log.info('上書きをキャンセルしました')
-        return false
-      }
-      continue
-    }
-    if (!process.stdin.isTTY) {
-      throw new Error(
-        `出力先が既に存在します: ${target}。上書きするには --overwrite を指定するか、別の出力先を指定してください`,
-      )
-    }
-    if (!(await promptOverwrite(target, process.stdin, process.stderr))) {
+  const target = options.jsonOutput
+  if (target === undefined || target === '-') return true
+  if (overwrite) return true
+  if (!(await outputFileExists(target))) return true
+  if (deps.confirmOverwrite !== undefined) {
+    if (!(await deps.confirmOverwrite(target))) {
       log.info('上書きをキャンセルしました')
       return false
     }
+    return true
+  }
+  if (!process.stdin.isTTY) {
+    throw new Error(
+      `出力先が既に存在します: ${target}。上書きするには --overwrite を指定するか、別の出力先を指定してください`,
+    )
+  }
+  if (!(await promptOverwrite(target, process.stdin, process.stderr))) {
+    log.info('上書きをキャンセルしました')
+    return false
   }
   return true
 }
@@ -353,9 +335,6 @@ async function handleAnalyze(
     leaksDebug: values['leaks-debug'],
     verbose: values.verbose,
     ...(values['json-output'] !== undefined ? { jsonOutput: values['json-output'] } : {}),
-    ...(values['human-json-output'] !== undefined
-      ? { humanJsonOutput: values['human-json-output'] }
-      : {}),
     ...(values['rtp-values'] !== undefined ? { rtpValues: values['rtp-values'] } : {}),
     ...(values['rtp-files'] !== undefined ? { rtpFiles: values['rtp-files'] } : {}),
     ...(values['log-output'] !== undefined ? { logOutput: values['log-output'] } : {}),
@@ -371,10 +350,6 @@ async function handleAnalyze(
     ...rawOptions,
     ...(values['json-output'] === DEFAULT_OUTPUT_SENTINEL && defaultOutputs.jsonOutput !== undefined
       ? { jsonOutput: defaultOutputs.jsonOutput }
-      : {}),
-    ...(values['human-json-output'] === DEFAULT_OUTPUT_SENTINEL &&
-    defaultOutputs.humanJsonOutput !== undefined
-      ? { humanJsonOutput: defaultOutputs.humanJsonOutput }
       : {}),
   }
   if (!(await confirmOverwrites(options, values.overwrite, deps, log))) return 0
