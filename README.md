@@ -73,6 +73,14 @@ protocol-analyze env clean --profile ot2 --yes
 | `--overwrite` | Overwrite existing output files without prompting |
 | `--verbose` | Write wrapper diagnostics to stderr |
 
+### Runtime parameters
+
+`--rtp-values <path>` and `--rtp-files <path>` are accepted for both profiles and passed unchanged to `opentrons.cli analyze`. The wrapper does not parse or validate these files; their format and error behavior follow the selected `opentrons` version. Relative paths are resolved from the current working directory.
+
+```bash
+protocol-analyze analyze protocol.py --robot-type flex --rtp-values values.json --json-output -
+```
+
 Default output names can only be derived when there is a single file input. If an output file already exists, the CLI asks before overwriting in a terminal; in a non-interactive shell, pass `--overwrite` or choose another path.
 
 Wrapper-specific errors (`uv` missing, environment build failure, missing `--robot-type` in a non-interactive shell, etc.) exit with code `2`. The analyzer's exit code is returned as-is.

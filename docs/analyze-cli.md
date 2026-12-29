@@ -302,6 +302,8 @@ function buildAnalyzerArgs(options: CliOptions, tempOutputs: TempOutputs): strin
 }
 ```
 
+Runtime Parameters の入力ファイル（`--rtp-values` / `--rtp-files`）は、wrapper で内容を解析・検証せず、指定されたパスをそのまま Python CLI に転送する。相対パスは CLI のカレントディレクトリ基準で解決され、ファイル形式やエラー時の挙動は選択した `opentrons` バージョンの仕様に従う。
+
 ### 7.2 stdout 混入対策
 
 Python プロトコルの `print()` が stdout に出るため、`--json-output=-` のときは一時ファイルに書かせる。
