@@ -27,7 +27,7 @@
     "type": "git",
     "url": "git+https://github.com/koji/protocol-analyze-cli.git"
   },
-  "keywords": [],
+  "keywords": ["Opentrons","OT-2","Flex","TypeScript","Python","CLI","uv"],
   "type": "module",
   "bugs": {
     "url": "https://github.com/koji/protocol-analyze-cli/issues"
