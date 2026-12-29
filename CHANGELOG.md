@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [0.0.3] - 2026-12-29
+
+### Added
+
+- Added `paz` as a short alias for the `protocol-analyze` command, including help output and documentation.
+
+### Changed
+
+- Updated npm package keywords for Opentrons, OT-2, Flex, TypeScript, Python, CLI, and uv.
+- Prepared the 0.0.3 package version.
+
+## [0.0.2] - 2026-12-29
+
+### Added
+
+- TypeScript CLI (`protocol-analyze`) for analyzing Opentrons Python and JSON protocols with pinned analyzers (Flex: `opentrons==10.2.0`, OT-2: `opentrons==9.0.0`).
+- Automatic per-profile analyzer environment provisioning with `uv`, OS cache directories, versioned profile directories, ready markers, lock files, stale lock recovery, and temporary build cleanup.
+- `env setup`, `env status`, and `env clean` commands with profile selection, confirmation, and cleanup coordination.
+- Interactive robot profile selection when `--robot-type` is omitted in a terminal; required flag in non-interactive environments.
+- `--json-output` supporting explicit paths, `-` for stdout, and default `<input>.analysis.json` naming derived from a single input file.
+- Overwrite protection with confirmation prompts, `--overwrite`, staged output files, atomic no-clobber publication, and cancellation exit status when `--check` is skipped.
+- Python override options (`--flex-python`, `--ot2-python`) with executable validation and absolute path resolution that preserves symlinks.
+- Analyzer execution with stdout/stderr separation, forwarded opentrons CLI options, temp-file handling for stdout JSON, exit code propagation, and SIGINT/SIGTERM forwarding.
+- In-use leases and profile locking to protect analyzer environments and status probes from concurrent cleanup.
+- English CLI messages for prompts, errors, warnings, and status output.
+- Unit and integration-style tests with Vitest, including concurrent lock, lease, cancellation, and output-conflict scenarios.
+- Oxlint/Oxfmt configuration and scripts, plus GitHub Actions CI for lint, format check, typecheck, tests, and build on Node 22/24.
+- npm publish scripts (`publish:npm`, `prepublishOnly` build).
+- Test protocol fixtures and cz-git/commitlint configuration.
+- README documentation in English and Japanese and updated design documentation.
+
+### Changed
+
+- Unified JSON output to `--json-output`; removed `--human-json-output`.
+- Replaced static robot type detection with explicit or interactive profile selection.
+- Aligned the Node.js requirement with the test toolchain (`>=22.12`).
+
+### Fixed
+
+- Fixed stale lock reclamation and cleanup races so concurrent builds, cleanups, and analyzer runs cannot delete active environments or live locks.
+- Fixed relative Python override resolution and protected output files from concurrent unauthorized overwrites.
+
+## [0.0.1] - 2026-12-27
+
+### Added
+
+- Initial repository setup, CLI design document (`docs/analyze-cli.md`), project metadata, TypeScript configuration, and base scaffolding.
