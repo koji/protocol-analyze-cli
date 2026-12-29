@@ -46,7 +46,7 @@ const defaultIO: AnalyzerIO = {
 
 export function validateAnalyzerOptions(options: CliOptions): void {
   if (options.jsonOutput == null && !options.check) {
-    throw new Error('--json-output または --check を指定してください')
+    throw new Error('Specify --json-output or --check')
   }
 }
 
@@ -118,7 +118,7 @@ function spawnAndPipeToStderr(
       cleanup()
       reject(
         new Error(
-          `Python analyzer を起動できません (${displayLaunch(executable)}): ${error.message}`,
+          `Could not start the Python analyzer (${displayLaunch(executable)}): ${error.message}`,
         ),
       )
     })
@@ -174,7 +174,7 @@ async function publishOutput(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error(
-        `出力先が既に存在します: ${targetPath}。上書きするには --overwrite を指定するか、別の出力先を指定してください`,
+        `Output path already exists: ${targetPath}. Use --overwrite to replace it or choose a different output path`,
       )
     }
     throw error
@@ -212,7 +212,7 @@ export async function runAnalyzer(
       const copiedJson = await copyIfExists(tempOutputs.jsonPath, io)
       if (code === 0 && !copiedJson) {
         throw new Error(
-          'analyzer は成功しましたが --json-output - の JSON 出力が生成されませんでした',
+          'The analyzer succeeded but did not produce JSON output for --json-output -',
         )
       }
     } else if (targetPath !== undefined && (await fileExists(stagedJsonPath))) {

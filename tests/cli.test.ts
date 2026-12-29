@@ -140,9 +140,9 @@ describe('promptRobotProfile', () => {
       })
 
     const answer = promptRobotProfile(input, output)
-    await waitFor('選択> ')
+    await waitFor('Choice> ')
     input.write('nope\n')
-    await waitFor('1 (ot2) または 2 (flex) を入力してください')
+    await waitFor('Enter 1 (ot2) or 2 (flex)')
     input.write('2\n')
 
     await expect(answer).resolves.toBe('flex')
@@ -165,7 +165,7 @@ describe('promptRobotProfile', () => {
     output.resume()
     const answer = promptRobotProfile(input, output)
     input.end()
-    await expect(answer).rejects.toThrow(/選択が中断されました/)
+    await expect(answer).rejects.toThrow(/selection was cancelled/)
   })
 })
 
@@ -201,7 +201,7 @@ describe('promptOverwrite', () => {
 describe('runCli analyze', () => {
   it('requires protocol inputs', async () => {
     await expect(runCli(['analyze', '--json-output', '-'])).rejects.toThrow(
-      /プロトコルファイルを指定してください/,
+      /Specify a protocol file to analyze/,
     )
   })
 
@@ -253,7 +253,7 @@ process.exit(0)
     Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true })
     try {
       await expect(runCli(['analyze', protocol, '--check'])).rejects.toThrow(
-        /--robot-type ot2\|flex を指定してください/,
+        /Specify --robot-type ot2\|flex/,
       )
     } finally {
       if (original != null) {
@@ -411,7 +411,7 @@ process.exit(0)
         createLogger({ write: () => {} }),
         nodeShimDeps(),
       ),
-    ).rejects.toThrow(/入力ファイルを 1 つにしてください/)
+    ).rejects.toThrow(/requires exactly one input file/)
   })
 
   it('asks before overwriting an existing output file', async () => {
@@ -680,7 +680,7 @@ process.exit(0)
         ],
         createLogger({ write: () => {} }),
       ),
-    ).rejects.toThrow(/Python 実行ファイル/)
+    ).rejects.toThrow(/Python executable/)
   })
 
   it('rejects unknown options with the parse error', async () => {
@@ -731,7 +731,7 @@ process.exit(0)
         ],
         createLogger({ write: () => {} }),
       ),
-    ).rejects.toThrow(/Python 実行ファイル/)
+    ).rejects.toThrow(/Python executable/)
 
     const messages: string[] = []
     const logger = createLogger({ write: (chunk) => messages.push(chunk) })
@@ -751,28 +751,30 @@ process.exit(0)
       nodeShimDeps(),
     )
     expect(code).toBe(0)
-    expect(messages.join('')).toContain('--flex-python は使用されません')
+    expect(messages.join('')).toContain('--flex-python will not be used')
   })
 
   it('does not treat arguments after -- as help or version flags', async () => {
     await expect(
       runCli(['analyze', '--check', '--', '--help'], createLogger({ write: () => {} })),
-    ).rejects.toThrow(/入力パスが見つかりません/)
+    ).rejects.toThrow(/Input path not found/)
     await expect(
       runCli(['analyze', '--check', '--', '--version'], createLogger({ write: () => {} })),
-    ).rejects.toThrow(/入力パスが見つかりません/)
+    ).rejects.toThrow(/Input path not found/)
   })
 })
 
 describe('runCli env', () => {
   it('explains the required env subcommand', async () => {
-    await expect(runCli(['env'])).rejects.toThrow(/env サブコマンド/)
-    await expect(runCli(['env', 'bogus'])).rejects.toThrow(/env サブコマンド/)
+    await expect(runCli(['env'])).rejects.toThrow(/Specify an env subcommand/)
+    await expect(runCli(['env', 'bogus'])).rejects.toThrow(/Specify an env subcommand/)
   })
 
   it('rejects extra positional arguments for env commands', async () => {
-    await expect(runCli(['env', 'clean', 'ot2', '--yes'])).rejects.toThrow(/追加の引数/)
-    await expect(runCli(['env', 'setup', 'extra'])).rejects.toThrow(/追加の引数/)
+    await expect(runCli(['env', 'clean', 'ot2', '--yes'])).rejects.toThrow(
+      /extra positional arguments/,
+    )
+    await expect(runCli(['env', 'setup', 'extra'])).rejects.toThrow(/extra positional arguments/)
   })
 
   it('rejects invalid --profile values for clean', async () => {

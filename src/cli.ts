@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { ANALYZERS } from './analyzers.js'
 import { createLogger } from './logger.js'
+import { HELP_TEXT } from './constatns.js'
 import type { Logger } from './logger.js'
 import {
   acquireAnalyzer,
@@ -85,37 +86,6 @@ const ENV_OPTIONS = {
   yes: { type: 'boolean', default: false },
 } as const
 
-const HELP_TEXT = `Usage: protocol-analyze <command> [options]
-
-Commands:
-  analyze <files...>   Analyze protocols (default)
-  env setup            Build both flex and ot2 analyzer environments
-  env status           Show cache status and python check results
-  env clean            Delete analyzer cache
-
-Analyze options:
-  --json-output [path | -]        Write machine-readable JSON (default: <input>.analysis.json)
-  --check                         Validate the analysis result
-  --rtp-values <path>             Forwarded to the Python CLI
-  --rtp-files <path>              Forwarded to the Python CLI
-  --log-output <path>             Forwarded to the Python CLI
-  --log-level <level>             Forwarded to the Python CLI
-  --leaks, --leaks-debug          Forwarded to the Python CLI
-  --robot-type ot2|flex           Analyzer profile (prompted when omitted)
-  --flex-python <path>            Use the specified Python for flex
-  --ot2-python <path>             Use the specified Python for ot2
-  --overwrite                     Overwrite existing output files without prompting
-  --verbose                       Write wrapper diagnostics to stderr
-
-Env clean options:
-  --profile flex|ot2              Delete only the selected profile
-  --yes                           Skip the confirmation prompt
-
-Other:
-  --help, -h                      Show this help
-  --version                       Show the version
-`
-
 function provisionOptions(deps: CliDeps, log: Logger): EnsureAnalyzerOptions {
   return {
     logger: log,
@@ -137,7 +107,7 @@ function cleanCacheOptions(deps: CliDeps): CleanCacheOptions {
 
 function parseRobotProfile(value: string): RobotProfile {
   if (value === 'ot2' || value === 'flex') return value
-  throw new Error(`--robot-type は ot2 または flex を指定してください: ${value}`)
+  throw new Error(`--robot-type must be ot2 or flex: ${value}`)
 }
 
 function robotTypeForProfile(profile: RobotProfile): string {
@@ -176,17 +146,13 @@ export async function promptRobotProfile(
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stderr,
 ): Promise<RobotProfile> {
-  output.write(
-    'robotType を選択してください\n' + '  1: ot2 (OT-2 Standard)\n' + '  2: flex (OT-3 Standard)\n',
-  )
+  output.write('Select robotType\n' + '  1: ot2 (OT-2 Standard)\n' + '  2: flex (OT-3 Standard)\n')
   const rl = createInterface({ input, output })
   try {
     while (true) {
-      const answer = await askQuestion(rl, '選択> ')
+      const answer = await askQuestion(rl, 'Choice> ')
       if (answer === null) {
-        throw new Error(
-          'robotType の選択が中断されました。--robot-type ot2|flex を指定してください',
-        )
+        throw new Error('robotType selection was cancelled. Specify --robot-type ot2|flex')
       }
       const normalized = answer.trim().toLowerCase()
       if (normalized === '1' || normalized === 'ot2' || normalized === 'ot-2') return 'ot2'
@@ -198,7 +164,7 @@ export async function promptRobotProfile(
       ) {
         return 'flex'
       }
-      output.write('1 (ot2) または 2 (flex) を入力してください\n')
+      output.write('Enter 1 (ot2) or 2 (flex)\n')
     }
   } finally {
     rl.close()
@@ -210,10 +176,10 @@ export async function promptOverwrite(
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stderr,
 ): Promise<boolean> {
-  output.write(`出力先が既に存在します: ${filePath}\n`)
+  output.write(`Output path already exists: ${filePath}\n`)
   const rl = createInterface({ input, output })
   try {
-    const answer = await askQuestion(rl, '上書きしますか? [y/N] ')
+    const answer = await askQuestion(rl, 'Overwrite? [y/N] ')
     return answer !== null && /^y(es)?$/i.test(answer.trim())
   } finally {
     rl.close()
@@ -255,12 +221,12 @@ async function resolveDefaultOutputs(
   const wantsJson = values['json-output'] === DEFAULT_OUTPUT_SENTINEL
   if (!wantsJson) return {}
   if (positionals.length !== 1) {
-    throw new Error('--json-output を値なしで指定する場合は入力ファイルを 1 つにしてください')
+    throw new Error('--json-output without a value requires exactly one input file')
   }
   const input = positionals[0]!
   const stat = await fs.promises.stat(input)
   if (stat.isDirectory()) {
-    throw new Error('ディレクトリ入力では --json-output にパスを指定してください')
+    throw new Error('Specify a path for --json-output when analyzing a directory')
   }
   return { jsonOutput: deriveOutputPath(input, '.analysis.json') }
 }
@@ -296,18 +262,18 @@ async function confirmOverwrites(
   }
   if (deps.confirmOverwrite !== undefined) {
     if (!(await deps.confirmOverwrite(target))) {
-      log.info('上書きをキャンセルしました')
+      log.info('Overwrite cancelled')
       return { proceed: false, overwriteAuthorized: false }
     }
     return { proceed: true, overwriteAuthorized: true }
   }
   if (!process.stdin.isTTY) {
     throw new Error(
-      `出力先が既に存在します: ${target}。上書きするには --overwrite を指定するか、別の出力先を指定してください`,
+      `Output path already exists: ${target}. Use --overwrite to replace it or choose a different output path`,
     )
   }
   if (!(await promptOverwrite(target, process.stdin, process.stderr))) {
-    log.info('上書きをキャンセルしました')
+    log.info('Overwrite cancelled')
     return { proceed: false, overwriteAuthorized: false }
   }
   return { proceed: true, overwriteAuthorized: true }
@@ -319,7 +285,7 @@ async function validateInputPaths(inputs: string[]): Promise<void> {
       await fs.promises.stat(input)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new Error(`入力パスが見つかりません: ${input}`)
+        throw new Error(`Input path not found: ${input}`)
       }
       throw error
     }
@@ -333,7 +299,7 @@ async function handleAnalyze(
   deps: CliDeps,
 ): Promise<number> {
   if (positionals.length === 0) {
-    throw new Error('解析するプロトコルファイルを指定してください')
+    throw new Error('Specify a protocol file to analyze')
   }
   const profileFromFlag =
     values['robot-type'] !== undefined ? parseRobotProfile(values['robot-type']) : undefined
@@ -375,7 +341,7 @@ async function handleAnalyze(
   } else if (process.stdin.isTTY) {
     profile = await promptRobotProfile(process.stdin, process.stderr)
   } else {
-    throw new Error('--robot-type ot2|flex を指定してください (非対話環境では選択できません)')
+    throw new Error('Specify --robot-type ot2|flex (cannot prompt in a non-interactive shell)')
   }
 
   log.debug(`robotType=${robotTypeForProfile(profile)} profile=${profile}`)
@@ -394,9 +360,7 @@ async function handleAnalyze(
     (entry) => entry.python !== undefined && entry.profile !== profile,
   )
   if (unusedOverride !== undefined) {
-    log.info(
-      `警告: 選択されたプロファイルは ${profile} のため ${unusedOverride.flag} は使用されません`,
-    )
+    log.info(`Warning: profile is ${profile}, so ${unusedOverride.flag} will not be used`)
   }
 
   const selectedOverride = overrideEntries.find((entry) => entry.profile === profile)?.python
@@ -426,7 +390,7 @@ async function handleEnvCommand(
   const subcommand = positionals[0]
   if (positionals.length > 1) {
     throw new Error(
-      `env ${subcommand ?? ''} に追加の引数は指定できません。プロファイルは --profile で指定してください`,
+      `env ${subcommand ?? ''} does not accept extra positional arguments. Use --profile to select a profile`,
     )
   }
   if (subcommand === 'setup') {
@@ -457,23 +421,23 @@ async function handleEnvCommand(
     let target: RobotProfile | 'all' = 'all'
     if (values.profile !== undefined) {
       if (values.profile !== 'flex' && values.profile !== 'ot2') {
-        throw new Error('--profile は flex または ot2 を指定してください')
+        throw new Error('--profile must be flex or ot2')
       }
       target = values.profile
     }
     if (!values.yes) {
       if (!process.stdin.isTTY) {
-        throw new Error('非対話環境では --yes を指定してください')
+        throw new Error('Specify --yes in a non-interactive shell')
       }
       const prompt =
         target === 'all'
-          ? 'analyzer のキャッシュをすべて削除しますか? [y/N] '
-          : `${target} の analyzer キャッシュを削除しますか? [y/N] `
+          ? 'Delete the entire analyzer cache? [y/N] '
+          : `Delete the ${target} analyzer cache? [y/N] `
       const rl = createInterface({ input: process.stdin, output: process.stderr })
       try {
         const answer = await rl.question(prompt)
         if (!/^y(es)?$/i.test(answer.trim())) {
-          log.info('キャンセルしました')
+          log.info('Cancelled')
           return 0
         }
       } finally {
@@ -485,13 +449,13 @@ async function handleEnvCommand(
       logger: log,
     })
     if (removed.length === 0) {
-      process.stdout.write('削除するキャッシュはありません\n')
+      process.stdout.write('No analyzer cache to delete\n')
     } else {
       process.stdout.write(`${removed.join('\n')}\n`)
     }
     return 0
   }
-  throw new Error('env サブコマンドを指定してください (setup | status | clean)')
+  throw new Error('Specify an env subcommand (setup | status | clean)')
 }
 
 function readPackageVersion(): string {

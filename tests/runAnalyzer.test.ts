@@ -310,7 +310,7 @@ process.exit(0)
     const captured = captureIO()
     await expect(
       runAnalyzer(shim, baseOptions({ jsonOutput: '-' }), silentLogger(), captured.io),
-    ).rejects.toThrow(/JSON 出力が生成されませんでした/)
+    ).rejects.toThrow(/did not produce JSON output/)
   })
 
   it('does not clobber an existing output unless overwrite was authorized', async () => {
@@ -330,7 +330,7 @@ process.exit(0)
     const captured = captureIO()
     await expect(
       runAnalyzer(shim, baseOptions({ jsonOutput: target }), silentLogger(), captured.io),
-    ).rejects.toThrow(/既に存在します/)
+    ).rejects.toThrow(/already exists/)
     expect(await fs.readFile(target, 'utf8')).toBe('ORIGINAL')
 
     const code = await runAnalyzer(
@@ -367,7 +367,7 @@ setTimeout(() => {
     const rejected = results.filter((result) => result.status === 'rejected')
     expect(fulfilled).toHaveLength(1)
     expect(rejected).toHaveLength(1)
-    expect((rejected[0] as PromiseRejectedResult).reason.message).toMatch(/既に存在します/)
+    expect((rejected[0] as PromiseRejectedResult).reason.message).toMatch(/already exists/)
     expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual({ ok: true })
     const entries = await fs.readdir(dir)
     expect(entries.filter((name) => name.includes('.out.json.tmp-'))).toEqual([])
@@ -381,6 +381,6 @@ setTimeout(() => {
         silentLogger(),
         captureIO().io,
       ),
-    ).rejects.toThrow(/起動できません/)
+    ).rejects.toThrow(/Could not start the Python analyzer/)
   })
 })
