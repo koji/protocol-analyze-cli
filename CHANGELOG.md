@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.0.4] - 2026-12-29
+
+### Added
+
+- Added `-v` as a short alias for `--version` and documented it in help output.
+
+### Changed
+
+- Split the CLI and provisioning implementation into focused modules under `src/cli/` and `src/provision/` without changing external behavior.
+- Renamed `src/constatns.ts` to `src/constants.ts`.
+- Prepared the 0.0.4 package version.
+
 ## [0.0.3] - 2026-12-29
 
 ### Added

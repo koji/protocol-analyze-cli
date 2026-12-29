@@ -5,6 +5,18 @@
 フォーマットは [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に基づき、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [0.0.4] - 2026-12-29
+
+### 追加
+
+- `--version` の短縮エイリアスとして `-v` を追加し、ヘルプ出力にも記載。
+
+### 変更
+
+- CLI と環境構築の実装を `src/cli/` と `src/provision/` の責務別モジュールに分割（外部からの挙動は変更なし）。
+- `src/constatns.ts` を `src/constants.ts` にリネーム。
+- 0.0.4 のパッケージバージョンを準備。
+
 ## [0.0.3] - 2026-12-29
 
 ### 追加
