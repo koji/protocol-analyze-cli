@@ -1,4 +1,5 @@
 export const HELP_TEXT = `Usage: protocol-analyze <command> [options]
+       paz <command> [options]
 
 Commands:
   analyze <files...>   Analyze protocols (default)
