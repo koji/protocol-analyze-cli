@@ -188,6 +188,9 @@ importers:
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
+      cz-git:
+        specifier: 1.14.0
+        version: 1.14.0
       oxfmt:
         specifier: ^0.84.0
         version: 0.84.0
@@ -723,6 +726,10 @@ packages:
   chai@6.3.0:
     resolution: {integrity: sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==}
     engines: {node: '>=18'}
+
+  cz-git@1.14.0:
+    resolution: {integrity: sha512-QjwlXZrGWsXQkyregBHhA2qNNGB2TCuf0ovkW1Q5OLgdJDs9Tq1yahfKpSMLyqOBjVRuv1iHBTDP83zJDBlJdg==}
+    engines: {node: '>=v12.20.0'}
 
   detect-libc@2.1.2:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
@@ -1278,6 +1285,8 @@ snapshots:
   assertion-error@2.0.1: {}
 
   chai@6.3.0: {}
+
+  cz-git@1.14.0: {}
 
   detect-libc@2.1.2: {}
 
