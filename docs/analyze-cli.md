@@ -317,6 +317,9 @@ Python プロトコルの `print()` が stdout に出るため、`--json-output=
 - Python には一時ファイルのパスを `--json-output` として渡す
 - 子プロセス終了後、成功していれば一時ファイルの内容を CLI の stdout に書き出す
 - `--json-output` / `--human-json-output` が通常のファイルパスなら、そのまま Python に書かせる
+- `--json-output` は機械可読なコンパクト JSON、`--human-json-output` は同じ解析結果を 2 スペースインデントで整形した JSON を出力する
+- `--json-output` / `--human-json-output` を値なしで指定した場合は、単一ファイル入力の名前から `<input>.analysis.json` / `<input>.human.json` を生成する。複数入力やディレクトリ入力では明示パスを要求する
+- 出力先が既に存在する場合は端末で上書き確認を行い、非対話環境では `--overwrite` が必要
 - 両方の出力先が `-` の場合は、事前にエラーにする（両方の JSON が連結されて壊れるため）
 - 出力オプションがなく `--check` もない場合は、Python CLI と同じく引数エラーにする
 
@@ -375,9 +378,10 @@ protocol-analyze env clean
 
 ### `analyze`
 
-- 入力から robotType を判定
-- 対応する analyzer を `ensureAnalyzer()` で準備
-- `runAnalyzer()` を実行
+- `--robot-type` または端末での対話選択でプロファイルを決める
+- 対応する analyzer を `acquireAnalyzer()` で準備する
+- `runAnalyzer()` を実行する
+- 出力値を省略した場合は入力ファイル名から既定の出力パスを生成し、既存ファイルは確認してから上書きする
 
 ### `env setup`
 

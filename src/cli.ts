@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
@@ -38,6 +39,7 @@ interface AnalyzeValues {
   'robot-type': string | undefined
   'flex-python': string | undefined
   'ot2-python': string | undefined
+  overwrite: boolean
   verbose: boolean
 }
 
@@ -52,7 +54,11 @@ export interface CliDeps {
   runCommand?: CommandRunner
   launchAnalyzer?: (python: string) => AnalyzerLaunch
   promptRobotProfile?: () => Promise<RobotProfile>
+  confirmOverwrite?: (filePath: string) => Promise<boolean>
 }
+
+const DEFAULT_OUTPUT_SENTINEL = '\u0000__protocol_analyze_default_output__'
+const OUTPUT_OPTION_NAMES = new Set(['--json-output', '--human-json-output'])
 
 const COMMON_OPTIONS = {
   verbose: { type: 'boolean', default: false },
@@ -72,6 +78,7 @@ const ANALYZE_OPTIONS = {
   'robot-type': { type: 'string' },
   'flex-python': { type: 'string' },
   'ot2-python': { type: 'string' },
+  overwrite: { type: 'boolean', default: false },
 } as const
 
 const ENV_OPTIONS = {
@@ -89,8 +96,8 @@ Commands:
   env clean            Delete analyzer cache
 
 Analyze options:
-  --json-output <path | ->        Write analysis JSON (use - for stdout)
-  --human-json-output <path | ->  Write human-readable JSON (use - for stdout)
+  --json-output [path | -]        Write machine-readable JSON (default: <input>.analysis.json)
+  --human-json-output [path | -]  Write human-readable JSON (default: <input>.human.json)
   --check                         Validate the analysis result
   --rtp-values <path>             Forwarded to the Python CLI
   --rtp-files <path>              Forwarded to the Python CLI
@@ -100,6 +107,7 @@ Analyze options:
   --robot-type ot2|flex           Analyzer profile (prompted when omitted)
   --flex-python <path>            Use the specified Python for flex
   --ot2-python <path>             Use the specified Python for ot2
+  --overwrite                     Overwrite existing output files without prompting
   --verbose                       Write wrapper diagnostics to stderr
 
 Env clean options:
@@ -139,6 +147,34 @@ function robotTypeForProfile(profile: RobotProfile): string {
   return profile === 'flex' ? 'OT-3 Standard' : 'OT-2 Standard'
 }
 
+function askQuestion(
+  rl: ReturnType<typeof createInterface>,
+  prompt: string,
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    let settled = false
+    const onClose = () => {
+      if (settled) return
+      settled = true
+      resolve(null)
+    }
+    rl.once('close', onClose)
+    rl.question(prompt).then(
+      (value) => {
+        if (settled) return
+        settled = true
+        rl.off('close', onClose)
+        resolve(value)
+      },
+      () => {
+        if (settled) return
+        settled = true
+        resolve(null)
+      },
+    )
+  })
+}
+
 export async function promptRobotProfile(
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stderr,
@@ -149,28 +185,7 @@ export async function promptRobotProfile(
   const rl = createInterface({ input, output })
   try {
     while (true) {
-      const answer = await new Promise<string | null>((resolve) => {
-        let settled = false
-        const onClose = () => {
-          if (settled) return
-          settled = true
-          resolve(null)
-        }
-        rl.once('close', onClose)
-        rl.question('選択> ').then(
-          (value) => {
-            if (settled) return
-            settled = true
-            rl.off('close', onClose)
-            resolve(value)
-          },
-          () => {
-            if (settled) return
-            settled = true
-            resolve(null)
-          },
-        )
-      })
+      const answer = await askQuestion(rl, '選択> ')
       if (answer === null) {
         throw new Error(
           'robotType の選択が中断されました。--robot-type ot2|flex を指定してください',
@@ -191,6 +206,120 @@ export async function promptRobotProfile(
   } finally {
     rl.close()
   }
+}
+
+export async function promptOverwrite(
+  filePath: string,
+  input: NodeJS.ReadableStream = process.stdin,
+  output: NodeJS.WritableStream = process.stderr,
+): Promise<boolean> {
+  output.write(`出力先が既に存在します: ${filePath}\n`)
+  const rl = createInterface({ input, output })
+  try {
+    const answer = await askQuestion(rl, '上書きしますか? [y/N] ')
+    return answer !== null && /^y(es)?$/i.test(answer.trim())
+  } finally {
+    rl.close()
+  }
+}
+
+function normalizeOptionalOutputArgs(args: string[]): string[] {
+  const normalized: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (arg === '--') {
+      normalized.push(...args.slice(i))
+      break
+    }
+    if (OUTPUT_OPTION_NAMES.has(arg)) {
+      const next = args[i + 1]
+      if (next === undefined || (next.startsWith('-') && next !== '-')) {
+        normalized.push(`${arg}=${DEFAULT_OUTPUT_SENTINEL}`)
+        continue
+      }
+      normalized.push(arg, next)
+      i++
+      continue
+    }
+    normalized.push(arg)
+  }
+  return normalized
+}
+
+function deriveOutputPath(inputPath: string, suffix: string): string {
+  const parsed = path.parse(inputPath)
+  return path.join(parsed.dir, `${parsed.name}${suffix}`)
+}
+
+async function resolveDefaultOutputs(
+  positionals: string[],
+  values: AnalyzeValues,
+): Promise<{ jsonOutput?: string; humanJsonOutput?: string }> {
+  const wantsJson = values['json-output'] === DEFAULT_OUTPUT_SENTINEL
+  const wantsHuman = values['human-json-output'] === DEFAULT_OUTPUT_SENTINEL
+  if (!wantsJson && !wantsHuman) return {}
+  if (positionals.length !== 1) {
+    throw new Error(
+      '--json-output / --human-json-output を値なしで指定する場合は入力ファイルを 1 つにしてください',
+    )
+  }
+  const input = positionals[0]!
+  const stat = await fs.promises.stat(input)
+  if (stat.isDirectory()) {
+    throw new Error(
+      'ディレクトリ入力では --json-output / --human-json-output にパスを指定してください',
+    )
+  }
+  return {
+    ...(wantsJson ? { jsonOutput: deriveOutputPath(input, '.analysis.json') } : {}),
+    ...(wantsHuman ? { humanJsonOutput: deriveOutputPath(input, '.human.json') } : {}),
+  }
+}
+
+async function outputFileExists(target: string): Promise<boolean> {
+  try {
+    await fs.promises.access(target)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+async function confirmOverwrites(
+  options: CliOptions,
+  overwrite: boolean,
+  deps: CliDeps,
+  log: Logger,
+): Promise<boolean> {
+  const targets = [
+    ...new Set(
+      [options.jsonOutput, options.humanJsonOutput].filter(
+        (target): target is string => target !== undefined && target !== '-',
+      ),
+    ),
+  ]
+  for (const target of targets) {
+    if (overwrite) continue
+    if (!(await outputFileExists(target))) continue
+    if (deps.confirmOverwrite !== undefined) {
+      if (!(await deps.confirmOverwrite(target))) {
+        log.info('上書きをキャンセルしました')
+        return false
+      }
+      continue
+    }
+    if (!process.stdin.isTTY) {
+      throw new Error(
+        `出力先が既に存在します: ${target}。上書きするには --overwrite を指定するか、別の出力先を指定してください`,
+      )
+    }
+    if (!(await promptOverwrite(target, process.stdin, process.stderr))) {
+      log.info('上書きをキャンセルしました')
+      return false
+    }
+  }
+  return true
 }
 
 async function validateInputPaths(inputs: string[]): Promise<void> {
@@ -217,7 +346,7 @@ async function handleAnalyze(
   }
   const profileFromFlag =
     values['robot-type'] !== undefined ? parseRobotProfile(values['robot-type']) : undefined
-  const options: CliOptions = {
+  const rawOptions: CliOptions = {
     inputs: positionals,
     check: values.check,
     leaks: values.leaks,
@@ -235,8 +364,20 @@ async function handleAnalyze(
     ...(values['ot2-python'] !== undefined ? { ot2Python: values['ot2-python'] } : {}),
   }
 
-  validateAnalyzerOptions(options)
+  validateAnalyzerOptions(rawOptions)
   await validateInputPaths(positionals)
+  const defaultOutputs = await resolveDefaultOutputs(positionals, values)
+  const options: CliOptions = {
+    ...rawOptions,
+    ...(values['json-output'] === DEFAULT_OUTPUT_SENTINEL && defaultOutputs.jsonOutput !== undefined
+      ? { jsonOutput: defaultOutputs.jsonOutput }
+      : {}),
+    ...(values['human-json-output'] === DEFAULT_OUTPUT_SENTINEL &&
+    defaultOutputs.humanJsonOutput !== undefined
+      ? { humanJsonOutput: defaultOutputs.humanJsonOutput }
+      : {}),
+  }
+  if (!(await confirmOverwrites(options, values.overwrite, deps, log))) return 0
 
   let profile: RobotProfile
   if (profileFromFlag !== undefined) {
@@ -410,7 +551,7 @@ export async function runCli(argv: string[], logger?: Logger, deps: CliDeps = {}
   }
 
   const { values, positionals } = parseArgs({
-    args: rawArgs,
+    args: normalizeOptionalOutputArgs(rawArgs),
     allowPositionals: true,
     options: ANALYZE_OPTIONS,
   })
