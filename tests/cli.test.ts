@@ -702,6 +702,7 @@ process.exit(0)
 
     expect(await runCli(['--help'])).toBe(0)
     expect(output.stdout()).toContain('Usage: protocol-analyze')
+    expect(output.stdout()).toContain('paz <command>')
     expect(await runCli(['analyze', '--help'])).toBe(0)
     expect(await runCli(['--version'])).toBe(0)
 

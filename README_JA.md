@@ -19,9 +19,11 @@ pnpm install
 pnpm build
 ```
 
-`protocol-analyze` コマンドは `dist/cli.js` に出力されます。
+`protocol-analyze` と `paz` コマンドは `dist/cli.js` に出力されます。
 
 ## 使い方
+
+`paz` は `protocol-analyze` の短縮エイリアスです。以下の例はどちらのコマンドでも動作します。
 
 ```bash
 # プロトコルを解析して analysis JSON を stdout に出す

@@ -40,7 +40,7 @@ protocol-analyze-cli/
   LICENSE
 ```
 
-`package.json` の `bin` は `protocol-analyze` を公開する。
+`package.json` の `bin` は `protocol-analyze` と短縮エイリアス `paz` を公開する。
 
 ```json
 {

@@ -19,9 +19,11 @@ pnpm install
 pnpm build
 ```
 
-The `protocol-analyze` command is emitted to `dist/cli.js`.
+The `protocol-analyze` and `paz` commands are emitted to `dist/cli.js`.
 
 ## Usage
+
+`paz` is a short alias for `protocol-analyze`; all examples below work with either command.
 
 ```bash
 # Analyze a protocol and write the analysis JSON to stdout

@@ -4,7 +4,8 @@
   "description": "Analyze Opentrons Python and JSON protocols with pinned Flex and OT-2 analyzers",
   "main": "./dist/cli.js",
   "bin": {
-    "protocol-analyze": "dist/cli.js"
+    "protocol-analyze": "dist/cli.js",
+    "paz": "dist/cli.js"
   },
   "files": [
     "dist"
