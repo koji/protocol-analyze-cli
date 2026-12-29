@@ -78,7 +78,7 @@ export default defineConfig({
     useAI: false,
     aiNumber: 1,
     themeColorCode: '',
-    scopes: ['docs', 'src', 'tests', 'other'],
+    scopes: ['docs', 'src', 'tests', 'CHANGELOG', 'other'],
     allowCustomScopes: true,
     allowEmptyScopes: true,
     customScopesAlign: 'bottom',
