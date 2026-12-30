@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.0.5] - 2026-12-29
+
+### Added
+
+- Added a CLI-to-analyzer version compatibility table to the READMEs.
+- Documented the runtime parameters (`--rtp-values` and `--rtp-files`), including that their files are passed unchanged to the selected `opentrons` analyzer.
+- Added a guide for updating pinned analyzer versions in `docs/update-package.md`.
+
+### Changed
+
+- Documented runtime parameter forwarding behavior in the design documentation.
+- Added `CHANGELOG` to the allowed commit scopes in commitlint.
+- Prepared the 0.0.5 package version.
+
 ## [0.0.4] - 2026-12-29
 
 ### Added

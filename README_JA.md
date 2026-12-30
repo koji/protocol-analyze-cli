@@ -6,7 +6,7 @@ Opentrons の Python / JSON プロトコルを、Flex 用と OT-2 用の固定�
 
 | CLI パッケージ | Flex analyzer | OT-2 analyzer | Python |
 |---|---|---|---|
-| `protocol-analyze-cli@0.0.4` | `opentrons==10.2.0` | `opentrons==9.0.0` | 3.12 |
+| `protocol-analyze-cli@0.0.5` | `opentrons==10.2.0` | `opentrons==9.0.0` | 3.12 |
 
 - Python 環境は初回実行時に `uv` で構築し、OS のキャッシュディレクトリに保存します
 - 初回構築後はオフラインで動作します

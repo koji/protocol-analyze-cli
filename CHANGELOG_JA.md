@@ -5,6 +5,20 @@
 フォーマットは [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に基づき、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [0.0.5] - 2026-12-29
+
+### 追加
+
+- README に CLI パッケージと analyzer バージョンの対応表を追加。
+- 実行時パラメータ（`--rtp-values` / `--rtp-files`）のドキュメントを追加し、指定ファイルを選択した `opentrons` analyzer にそのまま転送することを記載。
+- 固定バージョンの analyzer を更新する手順（`docs/update-package.md`）を追加。
+
+### 変更
+
+- 設計ドキュメントに実行時パラメータ転送の挙動を追記。
+- commitlint の許可スコープに `CHANGELOG` を追加。
+- 0.0.5 のパッケージバージョンを準備。
+
 ## [0.0.4] - 2026-12-29
 
 ### 追加
