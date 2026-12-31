@@ -5,7 +5,7 @@ import { CommandCancelledError, runCommand } from './command.js'
 import type { CommandRunner } from './command.js'
 import {
   acquireProfileLock,
-  fileExists,
+  isExecutableFile,
   readReadyMarker,
   readyMarkerMatches,
 } from './environment.js'
@@ -47,7 +47,7 @@ export async function getProfileStatus(
     const pythonPath = pythonBinary(path.join(dir, '.venv'))
     const marker = await readReadyMarker(dir)
     const ready =
-      marker != null && readyMarkerMatches(marker, spec) && (await fileExists(pythonPath))
+      marker != null && readyMarkerMatches(marker, spec) && (await isExecutableFile(pythonPath))
     if (!ready) {
       return {
         profile: spec.profile,

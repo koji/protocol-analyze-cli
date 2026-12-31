@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import { constants as fsConstants } from 'node:fs'
 import path from 'node:path'
 import { logger as defaultLogger } from '../logger.js'
 import type { Logger } from '../logger.js'
@@ -10,9 +11,9 @@ import type { AnalyzerLease } from './lease.js'
 import { acquireLock, DEFAULT_LOCK_RETRY_MS, DEFAULT_LOCK_TIMEOUT_MS } from './lock.js'
 import { cacheRoot, lockPathForProfile, profileDirName, pythonBinary } from './paths.js'
 
-export async function fileExists(target: string): Promise<boolean> {
+export async function isExecutableFile(target: string): Promise<boolean> {
   try {
-    await fs.access(target)
+    await fs.access(target, fsConstants.X_OK)
     return true
   } catch {
     return false
@@ -102,7 +103,11 @@ async function ensureEnvironmentLocked(
   const finalDir = path.join(analyzersDir, dirName)
   const finalPython = pythonBinary(path.join(finalDir, '.venv'))
   const existing = await readReadyMarker(finalDir)
-  if (existing != null && readyMarkerMatches(existing, spec) && (await fileExists(finalPython))) {
+  if (
+    existing != null &&
+    readyMarkerMatches(existing, spec) &&
+    (await isExecutableFile(finalPython))
+  ) {
     log.debug(`Reusing the existing ${spec.profile} environment: ${finalDir}`)
     return finalPython
   }
