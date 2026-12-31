@@ -112,7 +112,7 @@ async function ensureEnvironmentLocked(
     return finalPython
   }
 
-  const uv = options.uvPath ?? (await findUv(runner))
+  const uv = options.uvPath ?? (await findUv(runner, options.env))
   log.info(
     `[protocol-analyze] Building the ${spec.profile} analyzer ` +
       `(${spec.packageName}==${spec.version}, Python ${spec.python})`,

@@ -158,6 +158,17 @@ describe('findUv', () => {
     expect(calls).toEqual([{ command: 'uv', args: ['--version'] }])
   })
 
+  it('uses PROTOCOL_ANALYZE_UV_PATH from the provided environment', async () => {
+    const calls: Array<{ command: string; args: string[]; env?: NodeJS.ProcessEnv }> = []
+    const runner: CommandRunner = async (command, args, options) => {
+      calls.push({ command, args, ...(options?.env !== undefined ? { env: options.env } : {}) })
+      return { stdout: '', stderr: '' }
+    }
+    const env = { PROTOCOL_ANALYZE_UV_PATH: '/custom/uv' }
+    await expect(findUv(runner, env)).resolves.toBe('/custom/uv')
+    expect(calls).toEqual([{ command: '/custom/uv', args: ['--version'], env }])
+  })
+
   it('explains how to install uv when it is missing', async () => {
     const runner: CommandRunner = async () => {
       throw new Error('ENOENT')

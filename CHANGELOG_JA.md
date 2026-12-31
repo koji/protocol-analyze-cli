@@ -5,6 +5,31 @@
 フォーマットは [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に基づき、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [0.0.6] - 2026-12-31
+
+### 追加
+
+- 簡体字中国語の README（`README_ZH.md`）と言語リンクを各 README に追加。
+
+### 変更
+
+- 設計ドキュメントのモジュール構成を現状に合わせて更新。
+- `docs/update-package.md` の説明を `env clean` の実際の挙動（プロファイル指定時は現行バージョンを含む全キャッシュを削除）に合わせて更新。
+- `--version` のヘルプ出力の位置を揃えた。
+- 0.0.6 のパッケージバージョンを準備。
+
+### 削除
+
+- リポジトリから `test-protocol` のサンプルプロトコル fixture を削除。
+
+### 修正
+
+- `env setup` / `env status` で clean 専用オプション（`--profile`、`--yes`）を黙って無視せずエラーにするよう修正。
+- `env clean` が稼働中のロックファイルや生存プロセスが持つ reclaim ロックを削除しないよう修正。
+- `uv` の検出で、analyzer 構築時に渡されたカスタム `env`（`PATH` と `PROTOCOL_ANALYZE_UV_PATH`）を尊重するよう修正。
+- analyzer の ready 判定で、venv の Python が存在するだけでなく実行可能であることを確認するよう修正。
+- シグナル終了時の終了コードを環境に依存せず解決し、子プロセスがシグナルで終了した場合も正しく報告するよう修正。
+
 ## [0.0.5] - 2026-12-29
 
 ### 追加

@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.0.6] - 2026-12-31
+
+### Added
+
+- Added a Simplified Chinese README (`README_ZH.md`) and language links in each README.
+
+### Changed
+
+- Updated the design documentation to describe the current module layout.
+- Updated `docs/update-package.md` to match the actual `env clean` behavior (profile-scoped cleanup removes all caches for that profile, including the current version).
+- Aligned the `--version` help output.
+- Prepared the 0.0.6 package version.
+
+### Removed
+
+- Removed the `test-protocol` sample protocol fixtures from the repository.
+
+### Fixed
+
+- `env setup` and `env status` now reject clean-only options (`--profile`, `--yes`) instead of silently ignoring them.
+- `env clean` no longer removes active lock files or reclaim locks owned by a live process.
+- `uv` detection now respects the custom `env` (`PATH` and `PROTOCOL_ANALYZE_UV_PATH`) passed to analyzer provisioning.
+- Analyzer readiness checks now require the venv Python to be executable, not merely present.
+- Signal exit codes are resolved portably and reported correctly when a child process is terminated by a signal.
+
 ## [0.0.5] - 2026-12-29
 
 ### Added
