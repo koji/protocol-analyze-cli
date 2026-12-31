@@ -17,16 +17,21 @@ export type CommandRunner = (
   options?: CommandOptions,
 ) => Promise<CommandResult>
 
+export function signalExitCode(signal: NodeJS.Signals): number | null {
+  const signals = os.constants.signals as Record<string, number | undefined>
+  const code = signals[signal]
+  return code === undefined ? null : 128 + code
+}
+
 export class CommandCancelledError extends Error {
   readonly signal: NodeJS.Signals
-  readonly exitCode: number
+  readonly exitCode: number | null
 
   constructor(command: string, args: string[], signal: NodeJS.Signals) {
     super(`Command cancelled (${signal}): ${command} ${args.join(' ')}`)
     this.name = 'CommandCancelledError'
     this.signal = signal
-    const signals = os.constants.signals as Record<string, number | undefined>
-    this.exitCode = 128 + (signals[signal] ?? 0)
+    this.exitCode = signalExitCode(signal)
   }
 }
 
@@ -69,7 +74,7 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
       cleanup()
       reject(new Error(`Could not run command: ${command} (${error.message})`))
     })
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       if (settled) return
       settled = true
       cleanup()
@@ -77,15 +82,17 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
         reject(new CommandCancelledError(command, args, receivedSignal))
         return
       }
-      if (code === 0) {
+      const exitCode = code ?? (signal !== null ? signalExitCode(signal) : null)
+      if (exitCode === 0) {
         resolve({ stdout, stderr })
         return
       }
       const detail = (stderr.trim() || stdout.trim()).split('\n').slice(-20).join('\n')
+      const exitInfo =
+        signal !== null ? `${exitCode ?? 'unknown'}, ${signal}` : `${exitCode ?? 'unknown'}`
       reject(
         new Error(
-          `${command} ${args.join(' ')} failed (exit ${code ?? 'unknown'})` +
-            (detail ? `: ${detail}` : ''),
+          `${command} ${args.join(' ')} failed (exit ${exitInfo})` + (detail ? `: ${detail}` : ''),
         ),
       )
     })

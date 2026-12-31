@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import { signalExitCode } from './provision/command.js'
 import type { Logger } from './logger.js'
 import type { CliOptions } from './types.js'
 
@@ -67,11 +68,6 @@ export function buildAnalyzerArgs(options: CliOptions, tempOutputs: TempOutputs)
   return args
 }
 
-function exitCodeForSignal(signal: NodeJS.Signals): number {
-  const signals = os.constants.signals as Record<string, number | undefined>
-  return 128 + (signals[signal] ?? 0)
-}
-
 export function analyzerStdio(inheritStdin: boolean): ['inherit' | 'ignore', 'pipe', 'pipe'] {
   return [inheritStdin ? 'inherit' : 'ignore', 'pipe', 'pipe']
 }
@@ -127,11 +123,11 @@ function spawnAndPipeToStderr(
       settled = true
       cleanup()
       if (receivedSignal != null) {
-        resolve(exitCodeForSignal(receivedSignal))
+        resolve(signalExitCode(receivedSignal) ?? 1)
         return
       }
       if (signal != null) {
-        resolve(exitCodeForSignal(signal))
+        resolve(signalExitCode(signal) ?? 1)
         return
       }
       resolve(code ?? 1)

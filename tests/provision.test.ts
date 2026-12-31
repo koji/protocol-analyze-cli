@@ -896,6 +896,15 @@ describe('runCommand', () => {
   })
 
   it.skipIf(process.platform === 'win32')(
+    'reports 128 + signal when the child is killed',
+    async () => {
+      await expect(
+        runCommand(process.execPath, ['-e', 'process.kill(process.pid, "SIGTERM")']),
+      ).rejects.toThrow(/exit 143, SIGTERM/)
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
     'forwards SIGTERM to the child, waits for it, and rejects',
     async () => {
       const dir = await makeTempDir()

@@ -24,7 +24,7 @@ async function main(): Promise<void> {
     process.exitCode = code
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
-    process.exitCode = error instanceof CommandCancelledError ? error.exitCode : 2
+    process.exitCode = error instanceof CommandCancelledError ? (error.exitCode ?? 2) : 2
   }
 }
 
