@@ -17,6 +17,11 @@ export type CommandRunner = (
   options?: CommandOptions,
 ) => Promise<CommandResult>
 
+function signalExitCode(signal: NodeJS.Signals): number {
+  const signals = os.constants.signals as Record<string, number | undefined>
+  return 128 + (signals[signal] ?? 0)
+}
+
 export class CommandCancelledError extends Error {
   readonly signal: NodeJS.Signals
   readonly exitCode: number
@@ -25,8 +30,7 @@ export class CommandCancelledError extends Error {
     super(`Command cancelled (${signal}): ${command} ${args.join(' ')}`)
     this.name = 'CommandCancelledError'
     this.signal = signal
-    const signals = os.constants.signals as Record<string, number | undefined>
-    this.exitCode = 128 + (signals[signal] ?? 0)
+    this.exitCode = signalExitCode(signal)
   }
 }
 
@@ -69,7 +73,7 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
       cleanup()
       reject(new Error(`Could not run command: ${command} (${error.message})`))
     })
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       if (settled) return
       settled = true
       cleanup()
@@ -77,14 +81,15 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
         reject(new CommandCancelledError(command, args, receivedSignal))
         return
       }
-      if (code === 0) {
+      const exitCode = code ?? (signal !== null ? signalExitCode(signal) : null)
+      if (exitCode === 0) {
         resolve({ stdout, stderr })
         return
       }
       const detail = (stderr.trim() || stdout.trim()).split('\n').slice(-20).join('\n')
       reject(
         new Error(
-          `${command} ${args.join(' ')} failed (exit ${code ?? 'unknown'})` +
+          `${command} ${args.join(' ')} failed (exit ${exitCode ?? 'unknown'})` +
             (detail ? `: ${detail}` : ''),
         ),
       )

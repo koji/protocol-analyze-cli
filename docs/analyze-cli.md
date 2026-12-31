@@ -25,12 +25,29 @@ protocol-analyze-cli/
   tsconfig.json
   vitest.config.ts
   src/
-    cli.ts              # エントリポイント、サブコマンド、引数解析、robotType 選択
+    cli/
+      analyze.ts        # analyze の入力検証、robotType 選択、上書き確認、analyzer 実行
+      args.ts           # analyze / env の引数定義と parseArgs による解析
+      deps.ts           # テスト用依存（コマンド実行、プロンプト、キャッシュ先）の受け渡し
+      env.ts            # env setup / status / clean サブコマンド
+      output.ts         # デフォルト出力パスの解決と上書き確認
+      prompts.ts        # robotType 選択、上書き確認、キャッシュ削除確認の対話プロンプト
+      run.ts            # コマンドの振り分け、ヘルプ・バージョン表示、CLI の実行
+    provision/
+      clean.ts          # ロックと lease を待ってからキャッシュを削除
+      command.ts        # 子プロセスの実行と uv の探索
+      environment.ts    # uv による venv 構築、ready marker の検証、lease 付きの取得
+      lease.ts          # 実行中 analyzer の lease 作成と完了待ち
+      lock.ts           # プロファイル単位のファイルロックと stale ロックの回収
+      paths.ts          # キャッシュルート、プロファイルディレクトリ、Python 実行パス
+      status.ts         # 環境の構築状態と Python の動作確認
+    cli.ts              # エントリポイント、起動時のエラー処理、公開エクスポート
     analyzers.ts        # analyzer のバージョン固定マニフェスト
     types.ts            # 共通型
-    provision.ts        # uv による環境構築、キャッシュ、ロック、lease
-    runAnalyzer.ts      # Python CLI の起動と JSON 出力の受け渡し
-    logger.ts
+    provision.ts        # provision 配下の公開 API をまとめるバレル
+    runAnalyzer.ts      # Python CLI の起動、JSON 出力の受け渡し、一時ファイル管理
+    logger.ts           # 標準エラーへのログ出力（verbose 制御）
+    constants.ts        # ヘルプ文
   tests/
     cli.test.ts
     provision.test.ts
@@ -460,4 +477,3 @@ try {
 - lockfile を生成して `uv pip sync --require-hashes` を使い、依存解決をさらに固定する
 - 出力 JSON のトップレベル構造を検証する `--validate` オプションを追加する
 - 複数プロトコルを受け取って並列解析するバッチモードを追加する
-
