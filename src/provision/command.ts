@@ -98,10 +98,13 @@ export const runCommand: CommandRunner = (command, args, options = {}) =>
     })
   })
 
-export async function findUv(runner: CommandRunner = runCommand): Promise<string> {
-  const candidate = process.env['PROTOCOL_ANALYZE_UV_PATH'] ?? 'uv'
+export async function findUv(
+  runner: CommandRunner = runCommand,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const candidate = env['PROTOCOL_ANALYZE_UV_PATH'] ?? 'uv'
   try {
-    await runner(candidate, ['--version'])
+    await runner(candidate, ['--version'], { env })
     return candidate
   } catch (error) {
     if (error instanceof CommandCancelledError) throw error
