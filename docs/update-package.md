@@ -17,4 +17,4 @@
   5. 実環境で確認する
     • pnpm build 後に node dist/cli.js env setup と node dist/cli.js env status を実行し、Flex / OT-2 の両方が新しいバージョンで ready になることを確認します。
     • test-protocol のサンプルを --robot-type ot2 / --robot-type flex で実行し、解析が通ることを確認します。
-    • キャッシュは プロファイル-opentrons-バージョン-python-OS の単位で分かれるため、旧バージョンのキャッシュは残ります。不要なら env clean --profile ot2 などで削除できます。
+    • キャッシュは プロファイル-opentrons-バージョン-python-OS の単位で分かれるため、旧バージョンのキャッシュは残ります。env clean --profile ot2 は旧バージョンだけでなく指定プロファイルの全キャッシュ（現行バージョンを含む）を削除し、env clean は全プロファイルのキャッシュを削除します。旧バージョンのキャッシュだけを削除するコマンドはありません。

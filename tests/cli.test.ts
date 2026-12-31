@@ -783,6 +783,21 @@ describe('runCli env', () => {
     await expect(runCli(['env', 'clean', '--profile', 'bad', '--yes'])).rejects.toThrow(/--profile/)
   })
 
+  it('rejects clean-only options for setup and status', async () => {
+    await expect(runCli(['env', 'status', '--profile', 'flex'])).rejects.toThrow(
+      /env status does not accept --profile/,
+    )
+    await expect(runCli(['env', 'setup', '--profile', 'ot2'])).rejects.toThrow(
+      /env setup does not accept --profile/,
+    )
+    await expect(runCli(['env', 'status', '--yes'])).rejects.toThrow(
+      /env status does not accept --yes/,
+    )
+    await expect(runCli(['env', 'setup', '--profile', 'flex', '--yes'])).rejects.toThrow(
+      /--profile, --yes/,
+    )
+  })
+
   it('requires --yes in a non-interactive shell for clean', async () => {
     const original = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
     Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true })
