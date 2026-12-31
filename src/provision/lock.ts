@@ -23,6 +23,11 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+export async function isLockOwnerAlive(lockPath: string): Promise<boolean> {
+  const info = await readLockInfo(lockPath)
+  return info !== null && info.pid !== null && isProcessAlive(info.pid)
+}
+
 interface LockInfo {
   pid: number | null
   token: string | null

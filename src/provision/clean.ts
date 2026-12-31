@@ -4,7 +4,12 @@ import { logger as defaultLogger } from '../logger.js'
 import type { Logger } from '../logger.js'
 import type { RobotProfile } from '../types.js'
 import { waitForLeasesToDrain } from './lease.js'
-import { acquireLock, DEFAULT_LOCK_RETRY_MS, DEFAULT_LOCK_TIMEOUT_MS } from './lock.js'
+import {
+  acquireLock,
+  DEFAULT_LOCK_RETRY_MS,
+  DEFAULT_LOCK_TIMEOUT_MS,
+  isLockOwnerAlive,
+} from './lock.js'
 import { cacheRoot, leaseDirForProfile, lockPathForProfile } from './paths.js'
 
 export interface CleanCacheOptions {
@@ -83,10 +88,13 @@ export async function cleanCache(
     try {
       for (const entry of await fs.readdir(locksDir)) {
         const candidate = path.join(locksDir, entry)
+        if (activeLocks.includes(candidate)) continue
         if (
           activeLocks.some(
-            (lockPath) => candidate === lockPath || candidate.startsWith(`${lockPath}.reclaim-`),
-          )
+            (lockPath) =>
+              candidate === `${lockPath}.reclaim` || candidate.startsWith(`${lockPath}.reclaim-`),
+          ) &&
+          (await isLockOwnerAlive(candidate))
         ) {
           continue
         }

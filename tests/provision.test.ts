@@ -790,6 +790,23 @@ describe('cleanCache', () => {
     expect(await exists(cache)).toBe(false)
   })
 
+  it('removes stale reclaim claims but keeps live ones', async () => {
+    const cache = await makeTempDir()
+    const lockDir = path.join(cache, 'locks')
+    await fs.mkdir(lockDir, { recursive: true })
+    const lockPath = profileLockPath(cache)
+    const staleClaim = `${lockPath}.reclaim-dead-1`
+    const liveClaim = `${lockPath}.reclaim-live-1`
+    await fs.writeFile(staleClaim, '2147483647\ndead\n')
+    await fs.writeFile(liveClaim, `${process.pid}\nlive\n`)
+
+    const removed = await cleanCache('all', { cacheRoot: cache })
+
+    expect(removed).toEqual([staleClaim])
+    expect(await exists(staleClaim)).toBe(false)
+    expect(await exists(liveClaim)).toBe(true)
+  })
+
   it('rejects without deleting while a builder holds the profile lock', async () => {
     const cache = await makeTempDir()
     const ot2Dir = path.join(cache, 'analyzers', profileDirName(ot2))
