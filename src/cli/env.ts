@@ -70,9 +70,19 @@ export async function handleEnvCommand(
 ): Promise<number> {
   const subcommand = positionals[0]
   if (positionals.length > 1) {
-    throw new Error(
-      `env ${subcommand ?? ''} does not accept extra positional arguments. Use --profile to select a profile`,
-    )
+    const hint = subcommand === 'clean' ? '. Use --profile to select a profile' : ''
+    throw new Error(`env ${subcommand ?? ''} does not accept extra positional arguments${hint}`)
+  }
+  if (subcommand === 'setup' || subcommand === 'status') {
+    const cleanOnly = [
+      values.profile !== undefined ? '--profile' : undefined,
+      values.yes ? '--yes' : undefined,
+    ].filter((option) => option !== undefined)
+    if (cleanOnly.length > 0) {
+      throw new Error(
+        `env ${subcommand} does not accept ${cleanOnly.join(', ')} (env clean options)`,
+      )
+    }
   }
   if (subcommand === 'setup') return await handleSetup(log, deps)
   if (subcommand === 'status') return await handleStatus(deps)
