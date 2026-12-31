@@ -49,6 +49,7 @@ async function createManagedFlexEnv(cache: string): Promise<string> {
   const python = pythonBinary(path.join(dir, '.venv'))
   await fs.mkdir(path.dirname(python), { recursive: true })
   await fs.writeFile(python, 'placeholder')
+  await fs.chmod(python, 0o755)
   await fs.writeFile(
     path.join(dir, '.ready.json'),
     JSON.stringify({
