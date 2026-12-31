@@ -1,5 +1,7 @@
 # Protocol Analyze CLI
 
+[English](README.md) | 日本語 | [简体中文](README_ZH.md)
+
 Opentrons の Python / JSON プロトコルを、Flex 用と OT-2 用の固定バージョン analyzer で解析する TypeScript 製 CLI です。
 
 ## 現在の analyzer バージョン
