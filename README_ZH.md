@@ -6,7 +6,7 @@
 
 ## 演示
 
-[观看 CLI 使用说明视频（MP4）](docs/protocol-analyze-cli-explained.mp4)
+<video src="docs/protocol-analyze-cli-explained.mp4" controls preload="metadata" width="720"></video>
 
 ## 当前 analyzer 版本
 

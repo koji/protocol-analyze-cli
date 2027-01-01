@@ -6,7 +6,7 @@ Opentrons の Python / JSON プロトコルを、Flex 用と OT-2 用の固定�
 
 ## デモ
 
-[CLI の解説動画を見る（MP4）](docs/protocol-analyze-cli-explained.mp4)
+<video src="docs/protocol-analyze-cli-explained.mp4" controls preload="metadata" width="720"></video>
 
 ## 現在の analyzer バージョン
 
