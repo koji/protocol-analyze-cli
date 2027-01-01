@@ -30,15 +30,6 @@ npm install -g protocol-analyze-cli
 
 This installs the `protocol-analyze` and `paz` commands.
 
-## Build
-
-```bash
-pnpm install
-pnpm build
-```
-
-The `protocol-analyze` and `paz` commands are emitted to `dist/cli.js`.
-
 ## Usage
 
 `paz` is a short alias for `protocol-analyze`; all examples below work with either command.
@@ -101,18 +92,22 @@ Wrapper-specific errors (`uv` missing, environment build failure, missing `--rob
 
 ## Development
 
-```bash
-pnpm typecheck
-pnpm test
-pnpm lint
-pnpm fmt:check
-```
-
-## Publishing
+To run from source, install dependencies and build:
 
 ```bash
-npm login
-pnpm publish:npm
+pnpm install
+pnpm build
 ```
 
-`prepublishOnly` builds `dist/` before packing. Update `version` in `package.json` before publishing a new release.
+The build compiles `src/` to `dist/cli.js`, which provides the `protocol-analyze` and `paz` commands.
+
+Before a change, run the checks:
+
+```bash
+pnpm typecheck   # Type-check the source
+pnpm test        # Run the tests
+pnpm lint        # Lint with oxlint
+pnpm fmt:check   # Check formatting with oxfmt
+```
+
+Publishing a release is described in [docs/publishing.md](docs/publishing.md).

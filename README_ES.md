@@ -30,15 +30,6 @@ npm install -g protocol-analyze-cli
 
 Instala los comandos `protocol-analyze` y `paz`.
 
-## Compilación
-
-```bash
-pnpm install
-pnpm build
-```
-
-Los comandos `protocol-analyze` y `paz` se generan en `dist/cli.js`.
-
 ## Uso
 
 `paz` es un alias corto de `protocol-analyze`; todos los ejemplos siguientes funcionan con cualquiera de los dos comandos.
@@ -101,18 +92,22 @@ Los errores propios del envoltorio (`uv` no encontrado, fallo al construir el en
 
 ## Desarrollo
 
-```bash
-pnpm typecheck
-pnpm test
-pnpm lint
-pnpm fmt:check
-```
-
-## Publicación
+Para ejecutar desde el código fuente, instala las dependencias y compila:
 
 ```bash
-npm login
-pnpm publish:npm
+pnpm install
+pnpm build
 ```
 
-`prepublishOnly` compila `dist/` antes de empaquetar. Actualiza `version` en `package.json` antes de publicar una nueva versión.
+La compilación genera `dist/cli.js` a partir de `src/` y proporciona los comandos `protocol-analyze` y `paz`.
+
+Antes de un cambio, ejecuta las comprobaciones:
+
+```bash
+pnpm typecheck   # Comprobación de tipos
+pnpm test        # Ejecuta las pruebas
+pnpm lint        # Lint con oxlint
+pnpm fmt:check   # Comprueba el formato con oxfmt
+```
+
+La publicación de una versión se describe en [docs/publishing.md](docs/publishing.md).

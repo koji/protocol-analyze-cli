@@ -30,15 +30,6 @@ npm install -g protocol-analyze-cli
 
 これで `protocol-analyze` と `paz` コマンドが使えるようになります。
 
-## ビルド
-
-```bash
-pnpm install
-pnpm build
-```
-
-`protocol-analyze` と `paz` コマンドは `dist/cli.js` に出力されます。
-
 ## 使い方
 
 `paz` は `protocol-analyze` の短縮エイリアスです。以下の例はどちらのコマンドでも動作します。
@@ -101,18 +92,22 @@ protocol-analyze analyze protocol.py --robot-type flex --rtp-values values.json 
 
 ## 開発
 
-```bash
-pnpm typecheck
-pnpm test
-pnpm lint
-pnpm fmt:check
-```
-
-## 公開
+ソースから実行する場合は依存関係をインストールしてビルドします。
 
 ```bash
-npm login
-pnpm publish:npm
+pnpm install
+pnpm build
 ```
 
-`prepublishOnly` でパッケージ化の前に `dist/` をビルドします。新しいバージョンを公開する前に `package.json` の `version` を更新してください。
+ビルドは `src/` を `dist/cli.js` に出力し、`protocol-analyze` と `paz` コマンドを提供します。
+
+変更前には次のチェックを実行します。
+
+```bash
+pnpm typecheck   # 型チェック
+pnpm test        # テストの実行
+pnpm lint        # oxlint による lint
+pnpm fmt:check   # oxfmt によるフォーマットチェック
+```
+
+リリースの公開手順は [docs/publishing.md](docs/publishing.md) にあります。

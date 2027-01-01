@@ -30,15 +30,6 @@ npm install -g protocol-analyze-cli
 
 安装后即可使用 `protocol-analyze` 和 `paz` 命令。
 
-## 构建
-
-```bash
-pnpm install
-pnpm build
-```
-
-`protocol-analyze` 和 `paz` 命令会输出到 `dist/cli.js`。
-
 ## 使用方法
 
 `paz` 是 `protocol-analyze` 的简短别名。下文的示例对两个命令都适用。
@@ -101,18 +92,22 @@ protocol-analyze analyze protocol.py --robot-type flex --rtp-values values.json 
 
 ## 开发
 
-```bash
-pnpm typecheck
-pnpm test
-pnpm lint
-pnpm fmt:check
-```
-
-## 发布
+从源码运行需要先安装依赖并构建：
 
 ```bash
-npm login
-pnpm publish:npm
+pnpm install
+pnpm build
 ```
 
-`prepublishOnly` 会在打包前构建 `dist/`。发布新版本前请更新 `package.json` 中的 `version`。
+构建会把 `src/` 编译到 `dist/cli.js`，提供 `protocol-analyze` 和 `paz` 命令。
+
+修改前请运行以下检查：
+
+```bash
+pnpm typecheck   # 类型检查
+pnpm test        # 运行测试
+pnpm lint        # 使用 oxlint 进行 lint
+pnpm fmt:check   # 使用 oxfmt 检查格式
+```
+
+发布流程见 [docs/publishing.md](docs/publishing.md)。
