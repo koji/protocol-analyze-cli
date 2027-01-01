@@ -6,7 +6,7 @@ A TypeScript CLI that analyzes Opentrons Python and JSON protocols with pinned F
 
 ## Demo
 
-<video src="docs/protocol-analyze-cli-explained.mp4" controls preload="metadata" width="720"></video>
+https://github.com/user-attachments/assets/c61005bd-f604-4d5e-95df-d3a25e1039fb
 
 ## Current analyzer versions
 

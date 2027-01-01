@@ -6,7 +6,7 @@ Un CLI en TypeScript que analiza protocolos de Opentrons en Python y JSON con an
 
 ## Demo
 
-<video src="docs/protocol-analyze-cli-explained.mp4" controls preload="metadata" width="720"></video>
+https://github.com/user-attachments/assets/c61005bd-f604-4d5e-95df-d3a25e1039fb
 
 ## Versiones actuales de los analizadores
 
