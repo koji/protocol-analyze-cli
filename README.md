@@ -1,8 +1,12 @@
 # Protocol Analyze CLI
 
-English | [日本語](README_JA.md) | [简体中文](README_ZH.md)
+English | [日本語](README_JA.md) | [简体中文](README_ZH.md) | [Español](README_ES.md)
 
 A TypeScript CLI that analyzes Opentrons Python and JSON protocols with pinned Flex and OT-2 analyzers.
+
+## Demo
+
+[Watch the CLI walkthrough (MP4)](docs/protocol-analyze-cli-explained.mp4)
 
 ## Current analyzer versions
 
