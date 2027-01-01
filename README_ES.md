@@ -4,6 +4,10 @@
 
 Un CLI en TypeScript que analiza protocolos de Opentrons en Python y JSON con analizadores de Flex y OT-2 de versiones fijas.
 
+## Demo
+
+[Mira el vídeo de explicación del CLI (MP4)](docs/protocol-analyze-cli-explained.mp4)
+
 ## Versiones actuales de los analizadores
 
 | Paquete del CLI | Analizador de Flex | Analizador de OT-2 | Python |

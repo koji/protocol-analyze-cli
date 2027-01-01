@@ -1,8 +1,12 @@
 # Protocol Analyze CLI
 
-[English](README.md) | [日本語](README_JA.md) | 简体中文
+[English](README.md) | [日本語](README_JA.md) | 简体中文 | [Español](README_ES.md)
 
 使用固定版本的 Flex 和 OT-2 analyzer 解析 Opentrons Python 和 JSON 协议的 TypeScript CLI。
+
+## 演示
+
+[观看 CLI 使用说明视频（MP4）](docs/protocol-analyze-cli-explained.mp4)
 
 ## 当前 analyzer 版本
 
