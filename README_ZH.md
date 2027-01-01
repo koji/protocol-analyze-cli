@@ -22,6 +22,14 @@ https://github.com/user-attachments/assets/c61005bd-f604-4d5e-95df-d3a25e1039fb
 - Node.js 22.12 或更高版本
 - `uv`（位于 `PATH` 中，或通过 `PROTOCOL_ANALYZE_UV_PATH` 指定）
 
+## 安装
+
+```bash
+npm install -g protocol-analyze-cli
+```
+
+安装后即可使用 `protocol-analyze` 和 `paz` 命令。
+
 ## 构建
 
 ```bash

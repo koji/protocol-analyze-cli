@@ -22,6 +22,14 @@ https://github.com/user-attachments/assets/c61005bd-f604-4d5e-95df-d3a25e1039fb
 - Node.js 22.12 以上
 - `uv`（PATH 上にあるか、`PROTOCOL_ANALYZE_UV_PATH` で指定）
 
+## インストール
+
+```bash
+npm install -g protocol-analyze-cli
+```
+
+これで `protocol-analyze` と `paz` コマンドが使えるようになります。
+
 ## ビルド
 
 ```bash

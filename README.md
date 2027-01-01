@@ -22,6 +22,14 @@ https://github.com/user-attachments/assets/c61005bd-f604-4d5e-95df-d3a25e1039fb
 - Node.js 22.12 or later
 - `uv` on `PATH`, or its executable specified with `PROTOCOL_ANALYZE_UV_PATH`
 
+## Installation
+
+```bash
+npm install -g protocol-analyze-cli
+```
+
+This installs the `protocol-analyze` and `paz` commands.
+
 ## Build
 
 ```bash
