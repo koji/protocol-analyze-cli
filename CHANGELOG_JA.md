@@ -5,6 +5,19 @@
 フォーマットは [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に基づき、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [0.0.7] - 2027-01-01
+
+### 追加
+
+- スペイン語の README（`README_ES.md`）を追加し、各 README の言語リンクから参照するよう更新。
+- CLI の解説動画（`docs/protocol-analyze-cli-explained.mp4`）と README のデモセクションを追加。
+- README にインストール手順（`npm install -g protocol-analyze-cli`）を追加。
+
+### 変更
+
+- README の構成を見直し、ビルド手順を説明付きで開発セクションに統合して使い方の後に移動し、公開手順を `docs/publishing.md` に分離。
+- 0.0.7 のパッケージバージョンを準備。
+
 ## [0.0.6] - 2026-12-31
 
 ### 追加

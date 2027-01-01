@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.0.7] - 2027-01-01
+
+### Added
+
+- Added a Spanish README (`README_ES.md`) and linked it from every README's language links.
+- Added a CLI walkthrough video (`docs/protocol-analyze-cli-explained.mp4`) and a Demo section in the READMEs.
+- Added an Installation section (`npm install -g protocol-analyze-cli`) to the READMEs.
+
+### Changed
+
+- Restructured the READMEs: merged Build into Development with descriptions, moved it after Usage, and moved the publishing steps to `docs/publishing.md`.
+- Prepared the 0.0.7 package version.
+
 ## [0.0.6] - 2026-12-31
 
 ### Added
