@@ -2,6 +2,7 @@
   "name": "protocol-analyze-cli",
   "version": "0.0.7",
   "description": "Analyze Opentrons Python and JSON protocols with pinned Flex and OT-2 analyzers",
+  "author": "koji",
   "main": "./dist/cli.js",
   "bin": {
     "protocol-analyze": "dist/cli.js",
