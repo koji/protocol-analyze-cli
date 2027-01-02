@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/c61005bd-f604-4d5e-95df-d3a25e1039fb
 
 | Paquete del CLI | Analizador de Flex | Analizador de OT-2 | Python |
 |---|---|---|---|
-| `protocol-analyze-cli@0.0.6` | `opentrons==10.2.0` | `opentrons==9.0.0` | 3.12 |
+| `protocol-analyze-cli@0.0.7` | `opentrons==10.2.0` | `opentrons==9.0.0` | 3.12 |
 
 - El entorno de Python se crea con `uv` en el primer uso y se guarda en el directorio de caché del sistema operativo
 - Después de la primera configuración, funciona sin conexión

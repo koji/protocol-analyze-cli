@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/c61005bd-f604-4d5e-95df-d3a25e1039fb
 
 | CLI 包 | Flex analyzer | OT-2 analyzer | Python |
 |---|---|---|---|
-| `protocol-analyze-cli@0.0.6` | `opentrons==10.2.0` | `opentrons==9.0.0` | 3.12 |
+| `protocol-analyze-cli@0.0.7` | `opentrons==10.2.0` | `opentrons==9.0.0` | 3.12 |
 
 - Python 环境在首次运行时使用 `uv` 构建，并保存在操作系统的缓存目录中
 - 首次构建完成后即可离线运行
